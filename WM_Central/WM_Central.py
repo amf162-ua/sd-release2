@@ -25,7 +25,8 @@ from common import estados as E                                     # noqa: E402
 from common import kafka_utils as K                                 # noqa: E402
 from common.protocolo import CanalTramas, ErrorProtocolo, STX, EOT, construir, separar  # noqa: E402
 from database import BaseDatos                                      # noqa: E402
-from panel_web import iniciar_panel                                 # noqa: E402
+from api_central import iniciar_api                               # noqa: E402
+from common.cripto import ErrorCripto
 
 TIMEOUT_MONITOR = 6          # s sin noticias del Monitor -> WS DESCONECTADA
 TIMEOUT_AUTORIZACION = 5     # s que esperamos a que el Engine abra la electroválvula
@@ -50,6 +51,7 @@ class Estacion:
         self.bloqueo_previo = False   # ¿estaba bloqueada a mano al llegar la alerta?
         self.registrada = False       # tiene credenciales activas en el Registry
         self.clave_sesion = None      # clave Fernet de la sesión actual (None = sin token activo)
+        self.error_comunicacion = None  # aviso si llegan mensajes de Kafka que no se pueden descifrar
 
     @property
     def estado(self):
@@ -79,6 +81,7 @@ class Estacion:
             'ciudad': self.ciudad,
             'temperatura': self.temperatura,
             'alerta_clima': self.alerta_clima,
+            'error_comunicacion': self.error_comunicacion
         }
 
 
@@ -137,8 +140,12 @@ class Central:
             'ws_id': solicitud['ws_id'], **extra})
 
     def ordenar(self, ws_id, orden, **datos):
-        self.publicar(K.TOPIC_CENTRAL, ws_id, {'tipo': K.TIPO_ORDEN, 'ws_id': ws_id, 'orden': orden, **datos})
-
+        payload = {'tipo': K.TIPO_ORDEN, 'ws_id': ws_id, 'orden': orden, **datos}
+        ws = self.estaciones.get(ws_id)
+        if ws and ws.clave_sesion:
+            payload = K.empaquetar_cifrado(ws_id, ws.clave_sesion, payload)
+        self.publicar(K.TOPIC_CENTRAL, ws_id, payload)
+    
     # =========================================================================
     # Solicitudes de riego (mecánica, puntos 3-6)
     # =========================================================================
@@ -272,6 +279,27 @@ class Central:
         self.notificar(sol, 'RESUMEN', f'Riego finalizado ({motivo}): {volumen} L en {segundos} s',
                        motivo=motivo, segundos=segundos, volumen=volumen)
 
+    def _descifrar_mensaje_ws(self, topic, raw_msg):
+        if 'cifrado' not in raw_msg:
+            return raw_msg
+        ws_id = raw_msg.get('ws_id')
+        ws = self.estaciones.get(ws_id)
+        if ws is None:
+            return None
+        try:
+            msg = K.desempaquetar_cifrado(ws.clave_sesion, raw_msg)
+            if ws.error_comunicacion:
+                ws.error_comunicacion = None
+                self.log(f"[CRIPTO] Comunicación cifrada con {ws_id} recuperada")
+            return msg
+        except ErrorCripto:
+            aviso = f"Imposible conectar con WS {ws_id}. Mensajes no comprensibles."
+            if ws.error_comunicacion != aviso:
+                ws.error_comunicacion = aviso
+                self.log(f"[CRIPTO] {aviso}")
+                auditoria.registrar(ws_id or "DESCONOCIDO", "kafka", "ERROR", aviso, topic=topic)
+            return None
+    
     def bucle_kafka(self):
         self.productor = K.crear_productor(self.servidor_kafka, self.log)
         topics = [K.TOPIC_SOLICITUDES, K.TOPIC_EVENTOS_WS, K.TOPIC_TELEMETRIA]
@@ -286,9 +314,13 @@ class Central:
                     else:
                         self.procesar_solicitud(msg)
                 elif topic == K.TOPIC_EVENTOS_WS:
-                    self.procesar_evento(msg)
+                    descifrado = self._descifrar_mensaje_ws(topic, msg)
+                    if descifrado:
+                        self.procesar_evento(descifrado)
                 elif topic == K.TOPIC_TELEMETRIA:
-                    self.procesar_telemetria(msg, atrasado)
+                    descifrado = self._descifrar_mensaje_ws(topic, msg)
+                    if descifrado:
+                        self.procesar_telemetria(descifrado, atrasado)
             except Exception as e:  # un mensaje mal formado no debe tumbar CENTRAL
                 self.log(f"[KAFKA] Mensaje ignorado en {topic} ({e}): {msg}")
 
@@ -470,7 +502,7 @@ class Central:
         threading.Thread(target=self.bucle_sockets, daemon=True).start()
         threading.Thread(target=self.bucle_kafka, daemon=True).start()
         threading.Thread(target=self.bucle_estado_red, daemon=True).start()
-        iniciar_panel(self, puerto_panel)   # bloquea el hilo principal
+        iniciar_api(self, puerto_panel)   # bloquea el hilo principal
 
     def registrar_alerta_clima(self, ws_id, motivo, temperatura=None, ciudad=None, ip_origen="WM_W"):
         with self.lock:

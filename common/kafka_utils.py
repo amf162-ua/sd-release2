@@ -30,6 +30,7 @@ import warnings
 
 warnings.filterwarnings('ignore', category=DeprecationWarning)
 from kafka import KafkaConsumer, KafkaProducer, TopicPartition
+from common.cripto import ErrorCripto, cifrar, descifrar
 
 TOPIC_SOLICITUDES = 'wm-solicitudes'
 TOPIC_CENTRAL = 'wm-central'
@@ -196,3 +197,23 @@ def escuchar(servidor: str, topics: list, grupo: str, log=print, listo=None):
             if msg.value is not None:
                 atrasado = msg.offset < fin_inicial.get((msg.topic, msg.partition), 0)
                 yield msg.topic, msg.value, atrasado
+
+def empaquetar_cifrado(ws_id: str, clave: str, datos: dict) -> dict:
+    """Envuelve un mensaje en el sobre cifrado acordado: {'ws_id': ..., 'cifrado': ...}."""
+    return {'ws_id': ws_id, 'cifrado': cifrar(clave, datos)}
+
+
+def desempaquetar_cifrado(clave: str, sobre: dict) -> dict:
+    """
+    Si el mensaje viene en sobre cifrado ('cifrado' in sobre), lo descifra con 'clave'
+    (lanza ErrorCripto si falta clave o el token no es válido).
+    Si viene en claro, lo devuelve tal cual.
+    """
+    if 'cifrado' not in sobre:
+        return sobre
+    if not clave:
+        raise ErrorCripto("Mensaje cifrado recibido sin clave de sesión activa")
+    datos = descifrar(clave, sobre['cifrado'])
+    if isinstance(datos, dict) and 'ws_id' in sobre:
+        datos.setdefault('ws_id', sobre['ws_id'])
+    return datos
