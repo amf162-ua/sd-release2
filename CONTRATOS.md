@@ -168,8 +168,9 @@ Entrega: semana del 13/12. Quedan cinco semanas de trabajo.
 
 **Iker**
 - [X] `PUT` y `DELETE` del Registry con `X-Token`; baja = `activa=0`
-- [ ] Monitor: generar par RSA + certificado, menú (registrar / baja), llamada HTTPS con certificado fijado
+- [X] Monitor: generar par RSA + certificado, menú (registrar / baja), llamada HTTPS con certificado fijado
 - [ ] Dockerfile del Registry; volumen de la BD compartida con Central
+  - Pendiente también: `compose.ws.yml` con `stdin_open`/`tty` para el menú y volúmenes para `identidad/` y `registry.pem`.
 
 **Àlex**
 - [X] `api_central.py`: API por recursos (`/ws`, `/operators`, `/irrigations`, `/weather`, `/audit`, `/system`), CORS y `X-API-Key`
@@ -181,9 +182,9 @@ Entrega: semana del 13/12. Quedan cinco semanas de trabajo.
 #### Semana 3 · 23 – 29 nov · Seguridad y lógica de clima
 
 **Iker**
-- [ ] Central: `AUTH` con reto-HMAC; crear la `Estacion` al autenticarse; generar y guardar `clave_sesion`
-- [ ] Campos `registrada` y `token_activo` en `a_dict()`
-- [ ] Monitor ↔ Central cifrado (`ESTADO#...`); el Monitor entrega la clave al Engine en `ID#...`
+- [X] Central: `AUTH` con reto-HMAC; crear la `Estacion` al autenticarse; generar y guardar `clave_sesion`
+- [X] Campos `registrada` y `token_activo` en `a_dict()`
+- [X] Monitor ↔ Central cifrado (`ESTADO#...`); el Monitor entrega la clave al Engine en `ID#...` y `CLAVE#...`
 
 **Àlex**
 - [ ] Central: banderas `alerta_clima` y `bloqueada`, regla del estado, denegar riegos nuevos con alerta
@@ -197,7 +198,9 @@ Entrega: semana del 13/12. Quedan cinco semanas de trabajo.
 
 **Iker**
 - [ ] Reset de claves: conectar con `PUT /ws/{id}` (`RESET_CLAVES`) de la API de Central y botón; opción **Reautenticar** del Monitor
+  - **En curso (30/11):** falta `Central.revocar_claves(ws_id, ip)` (tests y código preparados, sin escribir) y después, en el Monitor, que tras `KO#REAUTENTICAR` deje de autenticarse solo hasta elegir **Reautenticar** en el menú.
 - [ ] Llamadas a `auditoria.registrar` en registro, autenticación y reset
+  - Hecho: `AUTH_OK`/`AUTH_KO` y `ERROR` por `ESTADO` no descifrable. Falta registro y baja en el Registry (y el reset, con `revocar_claves`).
 - [ ] Front (Node): estructura y sección de WS
 - [ ] Despliegue: Registry en cloud, `compose.ws.yml` actualizado (lab 2)
 
