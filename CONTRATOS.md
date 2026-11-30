@@ -25,8 +25,10 @@ Fernet (AES-128-CBC + HMAC-SHA256 + marca de tiempo). Se justifica en la memoria
 - **Kafka**: sobre `{"ws_id": "WS_01", "cifrado": "<token_fernet del JSON original>"}`.
   - Cifrados: `wm-eventos-ws`, `wm-telemetria` (WS → Central) y los mensajes `tipo=ORDEN` de `wm-central` (Central → Engine).
   - En claro (los leen los FO): `NOTIFICACION` y `ESTADO_RED`.
-  - Regla para el consumidor: si el mensaje tiene la clave `cifrado`, se descifra; si no, se trata como antes.
-- **Engine**: recibe la clave del Monitor en la respuesta al `HOLA`: `ID#<ws_id>#<clave_sesion>`. Es una conexión local entre contenedores del mismo PC.
+  - Regla para el consumidor (corregida 30/11): en los topics cifrados, un mensaje **sin** `cifrado`, o que no se puede descifrar, se descarta, se marca `error_comunicacion` y se registra `ERROR` en auditoría. Nunca se procesa en claro.
+  - Regla para el productor: sin `clave_sesion` (WS no autenticada o tras un reset) no se publica en los topics cifrados; se registra en el log.
+- **Engine**: recibe la clave del Monitor en la respuesta al `HOLA`: `ID#<ws_id>#<clave_sesion>`, o `ID#<ws_id>` si el Monitor aún no está autenticado. Es una conexión local entre contenedores del mismo PC.
+  - Cuando la clave cambia (primera autenticación o reautenticación tras un reset), el Monitor envía por ese mismo socket `CLAVE#<clave_sesion>` y el Engine responde `OK`. Tras un reset, `CLAVE#` vacío deja al Engine sin clave.
 
 ## 2. Registry (WM_Registry) — API REST sobre HTTPS, puerto 8443
 
