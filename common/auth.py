@@ -60,3 +60,18 @@ def enviar_estado(canal, ws_id, clave_sesion, salud):
             raise ErrorAuth('RESPUESTA_NO_VALIDA')
     except cripto.ErrorCripto:
         raise ErrorAuth('RESPUESTA_NO_VALIDA')
+
+def mensaje_id(ws_id, clave_sesion):
+    """Respuesta al HOLA del Engine: ID#<ws_id>#<clave>, o ID#<ws_id> si aún no hay clave."""
+    return construir('ID', ws_id, clave_sesion) if clave_sesion else construir('ID', ws_id)
+
+
+def sincronizar_clave_engine(canal, clave_enviada, clave_actual):
+    """Si la clave del Monitor ha cambiado desde la última que tiene el Engine, se la envía
+    con CLAVE#<clave> (vacía = reset). Devuelve la clave que tiene ahora el Engine."""
+    if clave_actual == clave_enviada:
+        return clave_enviada
+    respuesta = canal.peticion(construir('CLAVE', clave_actual or ''))
+    if respuesta != 'OK':
+        raise ErrorAuth(f'ENGINE_RECHAZA_CLAVE ({respuesta})')
+    return clave_actual

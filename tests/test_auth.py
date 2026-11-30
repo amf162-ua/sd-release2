@@ -217,3 +217,32 @@ def test_central_pide_reautenticar():
 
     with pytest.raises(auth.ErrorAuth, match="REAUTENTICAR"):
         auth.enviar_estado(canal, "WS_77", cripto.generar_clave(), "OK")
+
+# --- Clave para el Engine ---------------------------------------------------------
+
+def test_id_con_y_sin_clave():
+    assert auth.mensaje_id("WS_77", "k") == "ID#WS_77#k"
+    assert auth.mensaje_id("WS_77", None) == "ID#WS_77"
+
+
+def test_misma_clave_no_se_reenvia():
+    canal = _CanalFalso("OK")
+    assert auth.sincronizar_clave_engine(canal, "k1", "k1") == "k1"
+    assert canal.enviado is None                         # no ha habido tráfico
+
+
+def test_clave_nueva_se_envia():
+    canal = _CanalFalso("OK")
+    assert auth.sincronizar_clave_engine(canal, None, "k2") == "k2"
+    assert canal.enviado == "CLAVE#k2"
+
+
+def test_reset_envia_clave_vacia():
+    canal = _CanalFalso("OK")
+    assert auth.sincronizar_clave_engine(canal, "k1", None) is None
+    assert canal.enviado == "CLAVE#"
+
+
+def test_engine_que_no_acepta_la_clave():
+    with pytest.raises(auth.ErrorAuth, match="ENGINE_RECHAZA_CLAVE"):
+        auth.sincronizar_clave_engine(_CanalFalso("KO"), None, "k2")

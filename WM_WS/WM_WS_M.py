@@ -114,13 +114,15 @@ class Monitor:
                 canal.esperar_saludo()
                 # El Engine no conoce su ID: se lo asignamos nosotros
                 canal.recibir()                       # HOLA del Engine
-                canal.enviar(construir('ID', self.ws_id))
+                clave_engine = self.clave_sesion
+                canal.enviar(auth.mensaje_id(self.ws_id, clave_engine))
                 while True:
+                    clave_engine = auth.sincronizar_clave_engine(canal, clave_engine, self.clave_sesion)
                     self._set_salud(self._comprobar(canal), 'respuesta del Engine')
                     time.sleep(INTERVALO_SALUD)
             except socket.timeout:
                 log(f"[MONITOR {self.ws_id}] El Engine no responde")
-            except (ErrorProtocolo, OSError) as e:
+            except (ErrorProtocolo, OSError, auth.ErrorAuth) as e:
                 log(f"[MONITOR {self.ws_id}] Conexión con el Engine perdida ({e})")
             finally:
                 canal.cerrar()
