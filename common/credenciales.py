@@ -98,3 +98,23 @@ def verificar_token(conn, ws_id, token):
     clave_auth, activa = fila
     # compare_digest tarda lo mismo acierte o falle: evita adivinar el secreto midiendo tiempos
     return hmac.compare_digest(hash_recibido, clave_auth) and activa == 1
+
+
+def datos_auth(conn, ws_id):
+    """(clave_auth, ubicacion) de una estación activa, o None si no existe o está de baja."""
+    fila = conn.execute(
+        "SELECT clave_auth, ubicacion FROM credenciales WHERE ws_id = ? AND activa = 1", (ws_id,)
+    ).fetchone()
+    return tuple(fila) if fila else None
+
+
+def guardar_clave_sesion(conn, ws_id, clave_sesion):
+    """Guarda (o borra, con None) la clave de sesión. True si la estación existe."""
+    cur = conn.execute("UPDATE credenciales SET clave_sesion = ? WHERE ws_id = ?", (clave_sesion, ws_id))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def obtener_clave_sesion(conn, ws_id):
+    fila = conn.execute("SELECT clave_sesion FROM credenciales WHERE ws_id = ?", (ws_id,)).fetchone()
+    return fila[0] if fila else None

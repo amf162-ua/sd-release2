@@ -31,6 +31,7 @@ class BaseDatos:
         if carpeta:
             os.makedirs(carpeta, exist_ok=True)
         # Una única conexión compartida por todos los hilos, protegida con un lock
+        self.ruta = ruta        # la tabla credenciales (Registry) vive en este mismo fichero
         self.conn = sqlite3.connect(ruta, check_same_thread=False)
         self.lock = threading.Lock()
         self._migrar_si_procede()

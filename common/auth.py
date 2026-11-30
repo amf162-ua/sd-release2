@@ -1,0 +1,49 @@
+"""Autenticación Monitor <-> Central por reto-respuesta HMAC (CONTRATOS.md, sección 3).
+
+El token del Registry nunca viaja: los dos lados conocen clave_auth = SHA-256(token)
+(Central la tiene en la tabla credenciales, el Monitor la calcula de su token) y el
+Monitor demuestra que la conoce firmando con HMAC un reto aleatorio que elige Central.
+"""
+
+import hashlib
+import hmac
+import secrets
+
+from common import cripto
+from common.protocolo import construir, separar
+
+
+class ErrorAuth(Exception):
+    """Central rechazó la autenticación. El mensaje es el motivo (WS_NO_REGISTRADA, ...)."""
+
+
+def clave_auth(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def nuevo_reto():
+    return secrets.token_hex(16)            # 128 bits: nunca se repite, no se puede reutilizar una prueba
+
+
+def calcular_prueba(clave, reto):
+    return hmac.new(clave.encode(), reto.encode(), hashlib.sha256).hexdigest()
+
+
+def prueba_valida(clave, reto, prueba):
+    return hmac.compare_digest(calcular_prueba(clave, reto), prueba)
+
+
+def autenticar_monitor(canal, ws_id, token, salud):
+    """Lado del Monitor: pasos 1-4 del contrato. Devuelve la clave de sesión o lanza ErrorAuth."""
+    respuesta = separar(canal.peticion(construir('AUTH', ws_id)))
+    if respuesta[0] != 'RETO' or len(respuesta) < 2:
+        raise ErrorAuth(respuesta[1] if len(respuesta) > 1 else respuesta[0])
+    clave = clave_auth(token)
+    respuesta = separar(canal.peticion(
+        construir('PRUEBA', ws_id, calcular_prueba(clave, respuesta[1]), salud)))
+    if respuesta[0] != 'OK' or len(respuesta) < 3:
+        raise ErrorAuth(respuesta[1] if len(respuesta) > 1 else respuesta[0])
+    try:
+        return cripto.descifrar(cripto.derivar_clave(clave), respuesta[2])
+    except cripto.ErrorCripto:
+        raise ErrorAuth('CLAVE_SESION_ILEGIBLE')

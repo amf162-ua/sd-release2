@@ -7,7 +7,8 @@ Uso:  python WM_WS_M.py <puerto_engine> <ip_central> <puerto_central> <ws_id> [<
   - Release 2: la estación se da de alta en WM_Registry (HTTPS, certificado fijado) desde
     el menú del Monitor. La clave, el certificado y el token se guardan en --identidad.
     Sin token no intenta autenticarse en CENTRAL.
-  - Se conecta a CENTRAL por sockets y se autentica con AUTH#<ws_id>#<ubicación>#<salud>.
+  - Se autentica en CENTRAL por reto-respuesta HMAC (AUTH / RETO / PRUEBA) sin enviar el token
+    y recibe cifrada la clave de sesión.
   - Ofrece un servidor de sockets al Engine; al conectarse le asigna el ID con ID#<ws_id>
     y después le envía SALUD cada segundo. Si el Engine responde KO o no responde,
     la estación tiene una avería (fuga) y se notifica a CENTRAL con ESTADO#<ws_id>#KO.
@@ -25,7 +26,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from common import estados as E                                         # noqa: E402
-from common import identidad                                            # noqa: E402
+from common import auth, identidad                                      # noqa: E402
 from common.protocolo import CanalTramas, ErrorProtocolo, construir, separar  # noqa: E402
 from WM_WS import registro_ws                                           # noqa: E402
 
@@ -49,6 +50,7 @@ class Monitor:
         self.ca_registry = ca_registry
         self.carpeta = carpeta_identidad
         self.autenticada = False
+        self.clave_sesion = None      # la entrega Central al autenticarse
         # Mientras no haya un Engine conectado y respondiendo OK la estación no es segura
         self.salud = E.SALUD_KO
         self.cambio_salud = threading.Event()
@@ -76,9 +78,10 @@ class Monitor:
                 canal = CanalTramas(socket.create_connection(self.central, timeout=5), timeout=5)
                 canal.saludar()
 
-                respuesta = separar(canal.peticion(construir('AUTH', self.ws_id, self.ubicacion, self.salud)))
-                if respuesta[0] != 'OK':
-                    log(f"[MONITOR {self.ws_id}] CENTRAL rechazó la autenticación: {respuesta[1:]}")
+                try:
+                    self.clave_sesion = auth.autenticar_monitor(canal, self.ws_id, ident.token, self.salud)
+                except auth.ErrorAuth as e:
+                    log(f"[MONITOR {self.ws_id}] CENTRAL rechazó la autenticación: {e}")
                     canal.despedir()
                     time.sleep(5)
                     continue
