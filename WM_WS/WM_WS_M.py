@@ -1,11 +1,13 @@
 """
 WM_WS_M - Monitor de la estación de riego.
 
-Uso:  python WM_WS_M.py <puerto_engine> <ip_central> <puerto_central> <ws_id> [<ubicación>] [--registrar]
+Uso:  python WM_WS_M.py <puerto_engine> <ip_central> <puerto_central> <ws_id> [<ubicación>]
+                         [--registry URL] [--ca RUTA] [--identidad CARPETA]
 
+  - Release 2: la estación se da de alta en WM_Registry (HTTPS, certificado fijado) desde
+    el menú del Monitor. La clave, el certificado y el token se guardan en --identidad.
+    Sin token no intenta autenticarse en CENTRAL.
   - Se conecta a CENTRAL por sockets y se autentica con AUTH#<ws_id>#<ubicación>#<salud>.
-  - Si no está registrada previamente en CENTRAL, CENTRAL denegará la autenticación salvo
-    que se haya dado de alta en su panel web o se pase el argumento opcional --registrar.
   - Ofrece un servidor de sockets al Engine; al conectarse le asigna el ID con ID#<ws_id>
     y después le envía SALUD cada segundo. Si el Engine responde KO o no responde,
     la estación tiene una avería (fuga) y se notifica a CENTRAL con ESTADO#<ws_id>#KO.
@@ -13,6 +15,7 @@ Uso:  python WM_WS_M.py <puerto_engine> <ip_central> <puerto_central> <ws_id> [<
     cada 2 segundos como latido para que CENTRAL sepa que la estación sigue viva.
 """
 
+import argparse
 import os
 import socket
 import sys
@@ -22,7 +25,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from common import estados as E                                         # noqa: E402
+from common import identidad                                            # noqa: E402
 from common.protocolo import CanalTramas, ErrorProtocolo, construir, separar  # noqa: E402
+from WM_WS import registro_ws                                           # noqa: E402
 
 INTERVALO_SALUD = 1      # s entre comprobaciones al Engine
 TIMEOUT_ENGINE = 3       # s sin respuesta del Engine -> avería
@@ -34,12 +39,16 @@ def log(texto):
 
 
 class Monitor:
-    def __init__(self, puerto_engine, ip_central, puerto_central, ws_id, ubicacion, auto_registrar=False):
+    def __init__(self, puerto_engine, ip_central, puerto_central, ws_id, ubicacion,
+                 url_registry, ca_registry, carpeta_identidad):
         self.puerto_engine = puerto_engine
         self.central = (ip_central, puerto_central)
         self.ws_id = ws_id
         self.ubicacion = ubicacion
-        self.auto_registrar = auto_registrar
+        self.url_registry = url_registry
+        self.ca_registry = ca_registry
+        self.carpeta = carpeta_identidad
+        self.autenticada = False
         # Mientras no haya un Engine conectado y respondiendo OK la estación no es segura
         self.salud = E.SALUD_KO
         self.cambio_salud = threading.Event()
@@ -54,29 +63,34 @@ class Monitor:
     def bucle_central(self):
         while True:
             canal = None
+            ident = identidad.cargar(self.carpeta)
+            if not ident or not ident.token:
+                if not getattr(self, '_aviso_sin_token', False):
+                    log(f"[MONITOR {self.ws_id}] No registrada en el Registry: use la opción 1 del menú")
+                    self._aviso_sin_token = True
+                time.sleep(3)
+                continue
+            self._aviso_sin_token = False
             try:
                 log(f"[MONITOR {self.ws_id}] Conectando a CENTRAL {self.central[0]}:{self.central[1]}...")
                 canal = CanalTramas(socket.create_connection(self.central, timeout=5), timeout=5)
                 canal.saludar()
 
-                if self.auto_registrar:
-                    reg_resp = separar(canal.peticion(construir('REGISTRO', self.ws_id, self.ubicacion)))
-                    log(f"[MONITOR {self.ws_id}] Petición de alta enviada a CENTRAL: {reg_resp}")
-
                 respuesta = separar(canal.peticion(construir('AUTH', self.ws_id, self.ubicacion, self.salud)))
                 if respuesta[0] != 'OK':
-                    log(f"[MONITOR {self.ws_id}] CENTRAL rechazó la autenticación: {respuesta[1:]}. "
-                        f"(Si es WS_NO_REGISTRADA, déla de alta en el panel de CENTRAL o use --registrar)")
+                    log(f"[MONITOR {self.ws_id}] CENTRAL rechazó la autenticación: {respuesta[1:]}")
                     canal.despedir()
                     time.sleep(5)
                     continue
                 log(f"[MONITOR {self.ws_id}] Autenticado en CENTRAL")
+                self.autenticada = True
 
                 while True:
                     self.cambio_salud.wait(INTERVALO_LATIDO)
                     self.cambio_salud.clear()
                     canal.peticion(construir('ESTADO', self.ws_id, self.salud))
             except (ErrorProtocolo, OSError) as e:
+                self.autenticada = False
                 log(f"[MONITOR {self.ws_id}] Imposible conectar con WM_Central ({e}). Reintento en 3s...")
                 if canal:
                     canal.cerrar()
@@ -115,20 +129,63 @@ class Monitor:
         respuesta = canal.peticion('SALUD')
         return respuesta if respuesta in (E.SALUD_OK, E.SALUD_KO) else E.SALUD_KO
 
+    # -- Menú del operador --------------------------------------------------------
+    MENU = ("\n=== MENÚ {ws} ===\n"
+            "  1) Registrar en el Registry\n"
+            "  2) Dar de baja en el Registry\n"
+            "  3) Ver estado\n"
+            "Opción: ")
+
+    def bucle_menu(self):
+        if not self.url_registry or not self.ca_registry:
+            log(f"[MONITOR {self.ws_id}] Sin --registry/--ca: menú del Registry desactivado")
+            return
+        while True:
+            try:
+                opcion = input(self.MENU.format(ws=self.ws_id)).strip()
+            except EOFError:        # sin terminal (docker sin -it): el Monitor sigue sin menú
+                log(f"[MONITOR {self.ws_id}] Sin entrada estándar: menú desactivado")
+                return
+            if opcion == '1':
+                print(registro_ws.opcion_registrar(self.url_registry, self.ca_registry,
+                                                   self.carpeta, self.ws_id, self.ubicacion))
+            elif opcion == '2':
+                print(registro_ws.opcion_baja(self.url_registry, self.ca_registry,
+                                              self.carpeta, self.ws_id))
+            elif opcion == '3':
+                print(registro_ws.texto_estado(self.carpeta, self.ws_id, self.autenticada))
+            elif opcion:
+                print("Opción no válida")
+
     def iniciar(self):
         log(f"[MONITOR {self.ws_id}] Estación '{self.ubicacion}'")
         threading.Thread(target=self.bucle_central, daemon=True).start()
-        self.bucle_engine()
+        threading.Thread(target=self.bucle_engine, daemon=True).start()
+        self.bucle_menu()
+        threading.Event().wait()    # sin menú (o al salir de él) el Monitor sigue vivo
+
+
+def main():
+    p = argparse.ArgumentParser(prog='WM_WS_M', description='Monitor de la estación de riego')
+    p.add_argument('puerto_engine', type=int)
+    p.add_argument('ip_central')
+    p.add_argument('puerto_central', type=int)
+    p.add_argument('ws_id')
+    p.add_argument('ubicacion', nargs='*', help='Ubicación (puede llevar espacios)')
+    p.add_argument('--registry', default=os.environ.get('REGISTRY_URL'),
+                   help='URL del WM_Registry, p. ej. https://IP:8443 (o REGISTRY_URL)')
+    p.add_argument('--ca', default=os.environ.get('CA_REGISTRY'),
+                   help='Certificado fijado del Registry (o CA_REGISTRY)')
+    p.add_argument('--identidad', help='Carpeta de clave, certificado y token (def.: identidad/<ws_id>)')
+    a = p.parse_args()
+    carpeta = a.identidad or os.path.join('identidad', a.ws_id)
+    ubicacion = ' '.join(a.ubicacion) or 'Sin ubicación'
+    Monitor(a.puerto_engine, a.ip_central, a.puerto_central, a.ws_id, ubicacion,
+            a.registry, a.ca, carpeta).iniciar()
 
 
 if __name__ == '__main__':
-    args = [a for a in sys.argv[1:] if a != '--registrar']
-    auto_reg = '--registrar' in sys.argv
-    if len(args) < 4:
-        print('Uso: python WM_WS_M.py <puerto_engine> <ip_central> <puerto_central> <ws_id> [<ubicación>] [--registrar]')
-        sys.exit(1)
     try:
-        ubi = ' '.join(args[4:]) if len(args) >= 5 else 'Sin ubicación'
-        Monitor(int(args[0]), args[1], int(args[2]), args[3], ubi, auto_registrar=auto_reg).iniciar()
+        main()
     except KeyboardInterrupt:
         print('\n[MONITOR] Apagado.')
