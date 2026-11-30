@@ -140,11 +140,13 @@ class Central:
             'ws_id': solicitud['ws_id'], **extra})
 
     def ordenar(self, ws_id, orden, **datos):
-        payload = {'tipo': K.TIPO_ORDEN, 'ws_id': ws_id, 'orden': orden, **datos}
-        ws = self.estaciones.get(ws_id)
-        if ws and ws.clave_sesion:
-            payload = K.empaquetar_cifrado(ws_id, ws.clave_sesion, payload)
-        self.publicar(K.TOPIC_CENTRAL, ws_id, payload)
+      ws = self.estaciones.get(ws_id)
+      if not ws or not ws.clave_sesion:
+          self.log(f"[CRIPTO] Orden {orden} a {ws_id} no enviada: estación sin clave de sesión activa")
+          return
+      payload = {'tipo': K.TIPO_ORDEN, 'ws_id': ws_id, 'orden': orden, **datos}
+      payload = K.empaquetar_cifrado(ws_id, ws.clave_sesion, payload)
+      self.publicar(K.TOPIC_CENTRAL, ws_id, payload)
     
     # =========================================================================
     # Solicitudes de riego (mecánica, puntos 3-6)
@@ -280,8 +282,6 @@ class Central:
                        motivo=motivo, segundos=segundos, volumen=volumen)
 
     def _descifrar_mensaje_ws(self, topic, raw_msg):
-        if 'cifrado' not in raw_msg:
-            return raw_msg
         ws_id = raw_msg.get('ws_id')
         ws = self.estaciones.get(ws_id)
         if ws is None:

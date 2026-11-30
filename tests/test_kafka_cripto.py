@@ -1,5 +1,7 @@
 import os
+import socket
 import sys
+import threading
 
 import pytest
 
@@ -9,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 from common import auditoria  # noqa: E402
 from common import kafka_utils as K  # noqa: E402
 from common.cripto import ErrorCripto, generar_clave  # noqa: E402
+from common.protocolo import CanalTramas, construir, separar  # noqa: E402
 from database import BaseDatos  # noqa: E402
 from WM_Central import Central  # noqa: E402
 from WM_WS_E import Engine  # noqa: E402
@@ -27,13 +30,138 @@ def test_sobre_cifrado_ida_y_vuelta():
     assert recuperado == original
 
 
-def test_sobre_cifrado_clave_erronea_lanza_error():
+def test_sobre_sin_cifrar_o_clave_erronea_lanza_error():
     clave_buena = generar_clave()
     clave_mala = generar_clave()
     sobre = K.empaquetar_cifrado("WS_01", clave_buena, {"ws_id": "WS_01", "caudal": 14.8})
 
     with pytest.raises(ErrorCripto):
         K.desempaquetar_cifrado(clave_mala, sobre)
+
+    with pytest.raises(ErrorCripto):
+        K.desempaquetar_cifrado(clave_buena, {"ws_id": "WS_01", "caudal": 14.8})
+
+
+def test_sin_clave_no_se_publica_en_topics_cifrados(tmp_path, monkeypatch):
+    bd = BaseDatos(str(tmp_path / "test.db"))
+    bd.guardar_estacion("WS_01", "Alicante")
+    central = Central(puerto_sockets=0, servidor_kafka="localhost:9092", bd=bd)
+
+    enviados_central = []
+    central.publicar = lambda topic, key, msg: enviados_central.append((topic, key, msg))
+    central.ordenar("WS_01", "ACTIVAR")
+    assert enviados_central == []
+
+    engine = Engine("localhost:9092", "localhost", 6000)
+    engine.ws_id = "WS_01"
+    enviados_engine = []
+    monkeypatch.setattr(K, "publicar", lambda prod, topic, key, val, log_fn=print: enviados_engine.append((topic, val)))
+
+    engine.publicar(K.TOPIC_EVENTOS_WS, {"evento": "ENGINE_LISTO"})
+    engine.publicar(K.TOPIC_TELEMETRIA, {"order_id": "ORD-1", "caudal": 15.0})
+    assert enviados_engine == []
+
+
+def test_central_ignora_mensajes_en_claro_y_registra_error(tmp_path, monkeypatch):
+    ruta_auditoria = tmp_path / "auditoria.jsonl"
+    monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(ruta_auditoria))
+    bd = BaseDatos(str(tmp_path / "test.db"))
+    bd.guardar_estacion("WS_01", "Alicante")
+
+    central = Central(puerto_sockets=0, servidor_kafka="localhost:9092", bd=bd)
+    ws = central.estaciones["WS_01"]
+    ws.conectada = True
+    ws.clave_sesion = generar_clave()
+    ws.riego = {"order_id": "ORD-1", "operator_id": "OP_01", "duracion": 10, "caudal": 12.0}
+
+    # Telemetría inyectada en claro -> se descarta, no altera caudal y registra ERROR
+    res = central._descifrar_mensaje_ws(K.TOPIC_TELEMETRIA, {"ws_id": "WS_01", "order_id": "ORD-1", "caudal": 99.9})
+    assert res is None
+    assert ws.riego["caudal"] == 12.0
+    assert "Mensajes no comprensibles" in ws.error_comunicacion
+
+    eventos = auditoria.leer_ultimos(10)
+    assert len(eventos) == 1
+    assert eventos[0]["accion"] == "ERROR"
+
+
+def test_engine_ignora_orden_en_claro_o_clave_incorrecta(monkeypatch):
+    engine = Engine("localhost:9092", "localhost", 6000)
+    engine.ws_id = "WS_01"
+    engine.monitor_conectado = True
+    engine.clave_sesion = generar_clave()
+
+    mensajes_kafka = [
+        (K.TOPIC_CENTRAL, {"tipo": K.TIPO_ORDEN, "ws_id": "WS_01", "orden": "BLOQUEAR"}, False),
+        (K.TOPIC_CENTRAL, K.empaquetar_cifrado("WS_01", generar_clave(), {
+            "tipo": K.TIPO_ORDEN, "ws_id": "WS_01", "orden": "BLOQUEAR"
+        }), False),
+    ]
+
+    monkeypatch.setattr(K, "crear_productor", lambda srv, log_fn=print: object())
+    monkeypatch.setattr(K, "escuchar", lambda srv, topics, grp, log_fn=print, listo=None: iter(mensajes_kafka))
+    monkeypatch.setattr(engine, "_anunciar", lambda listo: None)
+    engine.id_asignado.set()
+
+    engine.bucle_kafka()
+    assert engine.bloqueada is False
+
+
+def test_engine_recibe_id_sin_clave_y_actualiza_con_clave():
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    puerto = srv.getsockname()[1]
+
+    clave_nueva = generar_clave()
+    resultados = []
+    paso_uno = threading.Event()
+    listo_uno = threading.Event()
+    paso_dos = threading.Event()
+    listo_dos = threading.Event()
+
+    def monitor_simulado():
+        conn, _ = srv.accept()
+        canal = CanalTramas(conn, timeout=3)
+        try:
+            canal.esperar_saludo()
+            assert separar(canal.recibir()) == ["HOLA"]
+            # Arranca sin clave: ID#WS_01
+            canal.enviar(construir("ID", "WS_01"))
+            assert paso_uno.wait(timeout=3)
+
+            # Monitor se autentica y envía CLAVE#<clave_nueva>
+            resp1 = separar(canal.peticion(construir("CLAVE", clave_nueva)))
+            resultados.append(resp1)
+            listo_uno.set()
+            assert paso_dos.wait(timeout=3)
+
+            # Reset de claves: Monitor envía CLAVE# vacío
+            resp2 = separar(canal.peticion(construir("CLAVE", "")))
+            resultados.append(resp2)
+            listo_dos.set()
+        finally:
+            canal.cerrar()
+            srv.close()
+
+    threading.Thread(target=monitor_simulado, daemon=True).start()
+
+    engine = Engine("localhost:9092", "127.0.0.1", puerto)
+    threading.Thread(target=engine.bucle_monitor, daemon=True).start()
+
+    assert engine.id_asignado.wait(timeout=3)
+    assert engine.ws_id == "WS_01"
+    assert engine.clave_sesion is None
+    paso_uno.set()
+
+    assert listo_uno.wait(timeout=3)
+    assert resultados[0] == ["OK"]
+    assert engine.clave_sesion == clave_nueva
+    paso_dos.set()
+
+    assert listo_dos.wait(timeout=3)
+    assert resultados[1] == ["OK"]
+    assert engine.clave_sesion is None
 
 
 def test_central_y_engine_intercambian_mensajes_cifrados(tmp_path, monkeypatch):
