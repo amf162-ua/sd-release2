@@ -91,8 +91,8 @@ class Monitor:
                 while True:
                     self.cambio_salud.wait(INTERVALO_LATIDO)
                     self.cambio_salud.clear()
-                    canal.peticion(construir('ESTADO', self.ws_id, self.salud))
-            except (ErrorProtocolo, OSError) as e:
+                    auth.enviar_estado(canal, self.ws_id, self.clave_sesion, self.salud)
+            except (ErrorProtocolo, OSError, auth.ErrorAuth) as e:
                 self.autenticada = False
                 log(f"[MONITOR {self.ws_id}] Imposible conectar con WM_Central ({e}). Reintento en 3s...")
                 if canal:

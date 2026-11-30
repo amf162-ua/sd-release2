@@ -47,3 +47,16 @@ def autenticar_monitor(canal, ws_id, token, salud):
         return cripto.descifrar(cripto.derivar_clave(clave), respuesta[2])
     except cripto.ErrorCripto:
         raise ErrorAuth('CLAVE_SESION_ILEGIBLE')
+
+def enviar_estado(canal, ws_id, clave_sesion, salud):
+    """Lado del Monitor: ESTADO cifrado. Lanza ErrorAuth si Central lo rechaza
+    o si la respuesta no está cifrada con nuestra clave."""
+    cifrado = cripto.cifrar(clave_sesion, {'salud': salud})
+    respuesta = separar(canal.peticion(construir('ESTADO', ws_id, cifrado)))
+    if respuesta[0] != 'OK':
+        raise ErrorAuth(respuesta[1] if len(respuesta) > 1 else respuesta[0])
+    try:
+        if len(respuesta) < 2 or cripto.descifrar(clave_sesion, respuesta[1]) != {'resultado': 'OK'}:
+            raise ErrorAuth('RESPUESTA_NO_VALIDA')
+    except cripto.ErrorCripto:
+        raise ErrorAuth('RESPUESTA_NO_VALIDA')

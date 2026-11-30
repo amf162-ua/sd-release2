@@ -365,8 +365,8 @@ class Central:
                 elif campos[0] == 'PRUEBA':
                     respuesta, ws = self._verificar_prueba(campos, addr, pendiente, ws)
                     pendiente = None          # un reto sirve para un único intento
-                elif campos[0] == 'ESTADO' and ws and campos[1] == ws.id:
-                    respuesta = self._actualizar_salud(ws, campos[2])
+                elif campos[0] == 'ESTADO' and ws and campos[1] == ws.id and len(campos) >= 3:
+                    respuesta = self._recibir_estado(ws, campos[2], addr)
                 else:
                     respuesta = construir('KO', 'MENSAJE_NO_VALIDO')
                 canal.enviar(respuesta)
@@ -421,6 +421,23 @@ class Central:
         # La clave de sesión viaja cifrada con una clave que solo conocen Central y esa WS
         sobre = cripto.cifrar(cripto.derivar_clave(clave), ws.clave_sesion)
         return construir('OK', ws_id, sobre), ws
+
+    def _recibir_estado(self, ws, cifrado, addr):
+        """ESTADO#<ws_id>#<Fernet({"salud": ...})> -> OK#<Fernet({"resultado": "OK"})>."""
+        if not ws.clave_sesion:                       # reset de claves: hay que volver a autenticarse
+            return construir('KO', 'REAUTENTICAR')
+        try:
+            datos = cripto.descifrar(ws.clave_sesion, cifrado)
+        except cripto.ErrorCripto:
+            self.log(f"[CRIPTO] {ws.id}: ESTADO no descifrable desde {addr[0]}")
+            auditoria.registrar(ws.id, addr[0], "ERROR",
+                                "ESTADO no descifrable: posible suplantación", ws_id=ws.id)
+            return construir('KO', 'MENSAJE_NO_VALIDO')
+        if not isinstance(datos, dict) or datos.get('salud') not in (E.SALUD_OK, E.SALUD_KO):
+            return construir('KO', 'MENSAJE_NO_VALIDO')
+        self._actualizar_salud(ws, datos['salud'])
+        # La respuesta también va cifrada: así el Monitor sabe que le contesta su Central
+        return construir('OK', cripto.cifrar(ws.clave_sesion, {'resultado': 'OK'}))
 
     def _actualizar_salud(self, ws, salud):
         with self.lock:

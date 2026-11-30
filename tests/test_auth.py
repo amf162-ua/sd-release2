@@ -122,3 +122,98 @@ def test_prueba_sin_reto_previo_se_rechaza(central):
     _registrar(central)
     canal = _conectar(central)
     assert canal.peticion("PRUEBA#WS_77#abcdef#OK").startswith("KO#AUTH_NO_VALIDO")
+
+# --- ESTADO cifrado ------------------------------------------------------------
+
+def test_estado_cifrado_con_la_clave_de_sesion_se_acepta(central):
+    token = _registrar(central)
+    canal = _conectar(central)
+    clave = auth.autenticar_monitor(canal, "WS_77", token, "OK")
+
+    respuesta = canal.peticion(f"ESTADO#WS_77#{cripto.cifrar(clave, {'salud': 'KO'})}")
+
+    codigo, sobre = respuesta.split("#", 1)
+    assert codigo == "OK"
+    assert cripto.descifrar(clave, sobre) == {"resultado": "OK"}   # respuesta cifrada
+    assert central.estaciones["WS_77"].salud == "KO"               # Central entendió el contenido
+
+
+def test_estado_en_claro_se_rechaza(central):
+    token = _registrar(central)
+    canal = _conectar(central)
+    auth.autenticar_monitor(canal, "WS_77", token, "OK")
+
+    respuesta = canal.peticion("ESTADO#WS_77#KO")                  # formato antiguo de la R1
+
+    assert respuesta == "KO#MENSAJE_NO_VALIDO"
+    assert central.estaciones["WS_77"].salud == "OK"               # no se ha tocado nada
+
+
+def test_estado_cifrado_con_otra_clave_se_rechaza(central):
+    token = _registrar(central)
+    canal = _conectar(central)
+    auth.autenticar_monitor(canal, "WS_77", token, "OK")
+
+    falso = cripto.cifrar(cripto.generar_clave(), {'salud': 'KO'})
+    assert canal.peticion(f"ESTADO#WS_77#{falso}") == "KO#MENSAJE_NO_VALIDO"
+    assert central.estaciones["WS_77"].salud == "OK"
+
+
+def test_sin_clave_de_sesion_pide_reautenticar(central):
+    token = _registrar(central)
+    canal = _conectar(central)
+    clave = auth.autenticar_monitor(canal, "WS_77", token, "OK")
+    central.estaciones["WS_77"].clave_sesion = None                # simula un reset de claves
+
+    respuesta = canal.peticion(f"ESTADO#WS_77#{cripto.cifrar(clave, {'salud': 'OK'})}")
+
+    assert respuesta == "KO#REAUTENTICAR"
+
+    # --- ESTADO desde el lado del Monitor --------------------------------------------
+
+class _CanalFalso:
+    """Hace de Central: responde siempre lo mismo y guarda lo que se le envía."""
+    def __init__(self, respuesta):
+        self.respuesta = respuesta
+        self.enviado = None
+
+    def peticion(self, mensaje):
+        self.enviado = mensaje
+        return self.respuesta
+
+
+def test_enviar_estado_contra_central_real(central):
+    token = _registrar(central)
+    canal = _conectar(central)
+    clave = auth.autenticar_monitor(canal, "WS_77", token, "OK")
+
+    auth.enviar_estado(canal, "WS_77", clave, "KO")         # no lanza nada
+
+    assert central.estaciones["WS_77"].salud == "KO"
+
+
+def test_enviar_estado_no_manda_la_salud_en_claro():
+    clave = cripto.generar_clave()
+    canal = _CanalFalso("OK#" + cripto.cifrar(clave, {"resultado": "OK"}))
+
+    auth.enviar_estado(canal, "WS_77", clave, "KO")
+
+    codigo, ws_id, cifrado = canal.enviado.split("#", 2)
+    assert (codigo, ws_id) == ("ESTADO", "WS_77")
+    assert cripto.descifrar(clave, cifrado) == {"salud": "KO"}
+
+
+def test_respuesta_de_un_impostor_se_detecta():
+    clave = cripto.generar_clave()
+    otra = cripto.generar_clave()
+    canal = _CanalFalso("OK#" + cripto.cifrar(otra, {"resultado": "OK"}))
+
+    with pytest.raises(auth.ErrorAuth, match="RESPUESTA_NO_VALIDA"):
+        auth.enviar_estado(canal, "WS_77", clave, "OK")
+
+
+def test_central_pide_reautenticar():
+    canal = _CanalFalso("KO#REAUTENTICAR")
+
+    with pytest.raises(auth.ErrorAuth, match="REAUTENTICAR"):
+        auth.enviar_estado(canal, "WS_77", cripto.generar_clave(), "OK")
