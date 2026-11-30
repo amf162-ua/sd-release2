@@ -74,10 +74,13 @@ class Engine:
         if not self.ws_id:
             return
         payload = {'ws_id': self.ws_id, **mensaje}
-        if topic in (K.TOPIC_EVENTOS_WS, K.TOPIC_TELEMETRIA) and self.clave_sesion:
+        if topic in (K.TOPIC_EVENTOS_WS, K.TOPIC_TELEMETRIA):
+            if not self.clave_sesion:
+                log(f"[CRIPTO] Mensaje en {topic} no enviado: estación sin clave de sesión activa")
+                return
             payload = K.empaquetar_cifrado(self.ws_id, self.clave_sesion, payload)
         K.publicar(self.productor, topic, self.ws_id, payload, log)
-
+        
     # -- Conexión con el Monitor (sockets) --------------------------------------
     def bucle_monitor(self):
         while True:
@@ -91,20 +94,26 @@ class Engine:
                 if self.ws_id not in (None, campos[1]):
                     log(f"[ENGINE] Aviso: el Monitor cambia el ID {self.ws_id} -> {campos[1]}")
                 self.ws_id = campos[1]
-                if len(campos) >= 3 and campos[2]:
-                    self.clave_sesion = campos[2]
-                    self._clave_respaldo = None
+                self.clave_sesion = campos[2] if len(campos) >= 3 and campos[2] else None
+                self._clave_respaldo = None
                 self.monitor_conectado = True
                 log(f"[ENGINE] Conectado al Monitor. ID asignado: {self.ws_id}")
                 self.id_asignado.set()
 
-                # A partir de aquí el Monitor pregunta y nosotros respondemos
+                # A partir de aquí el Monitor pregunta salud o actualiza clave de sesión
                 while True:
                     byte = canal.leer_control()
                     if byte != STX:
                         continue
-                    if canal.recibir(byte) == 'SALUD':
+                    peticion = separar(canal.recibir(byte))
+                    if peticion[0] == 'SALUD':
                         canal.enviar(self.salud)
+                    elif peticion[0] == 'CLAVE':
+                        nueva = peticion[1] if len(peticion) >= 2 and peticion[1] else None
+                        self.clave_sesion = nueva
+                        self._clave_respaldo = None
+                        log(f"[CRIPTO] Clave de sesión {'actualizada' if nueva else 'revocada (sin clave)'}")
+                        canal.enviar(construir('OK'))
             except (ErrorProtocolo, OSError) as e:
                 self.monitor_conectado = False
                 log(f"[ENGINE] Conexión con el Monitor perdida ({e}). Estación AVERIADA. Reintento en 3s...")
@@ -127,15 +136,16 @@ class Engine:
             # Solo nos interesan las órdenes y notificaciones de esta estación (no ESTADO_RED)
             if raw_msg.get('ws_id') != self.ws_id:
                 continue
+            if 'cifrado' not in raw_msg and raw_msg.get('tipo') == K.TIPO_NOTIFICACION:
+                log(f"[CENTRAL] {raw_msg['subtipo']}: {raw_msg['texto']}")
+                continue
             try:
                 msg = K.desempaquetar_cifrado(self.clave_sesion, raw_msg)
             except ErrorCripto:
                 log("[ENGINE] Mensajes con WM_Central no comprensibles.")
                 continue
 
-            if msg.get('tipo') == K.TIPO_NOTIFICACION:
-                log(f"[CENTRAL] {msg['subtipo']}: {msg['texto']}")
-            elif msg.get('tipo') == K.TIPO_ORDEN:
+            if msg.get('tipo') == K.TIPO_ORDEN:
                 self.atender_orden(msg)
 
     def _anunciar(self, listo):
