@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import estados as E                                         # noqa: E402
 from common import kafka_utils as K                                     # noqa: E402
 from common.protocolo import CanalTramas, ErrorProtocolo, STX, construir, separar  # noqa: E402
+from common.cripto import ErrorCripto, generar_clave
 
 CAUDAL_NOMINAL = 15.0    # L/min
 # Carpeta donde se guarda el riego en curso, para no perderlo si el Engine se cae
@@ -34,6 +35,7 @@ MENU = """
   p        Parar el riego en curso
   k        Simular avería / fuga (el Engine responde KO al Monitor)
   o        Avería resuelta (vuelve a responder OK)
+  c        Simular cambio de clave simétrica / restaurar clave original
   e        Ver estado de la estación
   (Enter)  Mostrar este menú
 """
@@ -56,6 +58,8 @@ class Engine:
         self.motivo_parada = None    # si no es None, el bucle de riego debe parar
         self.productor = None
         self.id_asignado = threading.Event()
+        self.clave_sesion = None
+        self._clave_respaldo = None
 
     def estado(self):
         if not self.monitor_conectado:
@@ -67,8 +71,12 @@ class Engine:
         return E.REGANDO if self.riego else E.DISPONIBLE
 
     def publicar(self, topic, mensaje):
-        if self.ws_id:
-            K.publicar(self.productor, topic, self.ws_id, {'ws_id': self.ws_id, **mensaje}, log)
+        if not self.ws_id:
+            return
+        payload = {'ws_id': self.ws_id, **mensaje}
+        if topic in (K.TOPIC_EVENTOS_WS, K.TOPIC_TELEMETRIA) and self.clave_sesion:
+            payload = K.empaquetar_cifrado(self.ws_id, self.clave_sesion, payload)
+        K.publicar(self.productor, topic, self.ws_id, payload, log)
 
     # -- Conexión con el Monitor (sockets) --------------------------------------
     def bucle_monitor(self):
@@ -83,6 +91,9 @@ class Engine:
                 if self.ws_id not in (None, campos[1]):
                     log(f"[ENGINE] Aviso: el Monitor cambia el ID {self.ws_id} -> {campos[1]}")
                 self.ws_id = campos[1]
+                if len(campos) >= 3 and campos[2]:
+                    self.clave_sesion = campos[2]
+                    self._clave_respaldo = None
                 self.monitor_conectado = True
                 log(f"[ENGINE] Conectado al Monitor. ID asignado: {self.ws_id}")
                 self.id_asignado.set()
@@ -112,10 +123,16 @@ class Engine:
         mensajes = K.escuchar(self.servidor_kafka, [K.TOPIC_CENTRAL],
                               K.nuevo_id(f'engine-{self.ws_id}'), log, listo)
         threading.Thread(target=self._anunciar, args=(listo,), daemon=True).start()
-        for _, msg, _ in mensajes:
+        for _, raw_msg, _ in mensajes:
             # Solo nos interesan las órdenes y notificaciones de esta estación (no ESTADO_RED)
-            if msg.get('ws_id') != self.ws_id:
+            if raw_msg.get('ws_id') != self.ws_id:
                 continue
+            try:
+                msg = K.desempaquetar_cifrado(self.clave_sesion, raw_msg)
+            except ErrorCripto:
+                log("[ENGINE] Mensajes con WM_Central no comprensibles.")
+                continue
+
             if msg.get('tipo') == K.TIPO_NOTIFICACION:
                 log(f"[CENTRAL] {msg['subtipo']}: {msg['texto']}")
             elif msg.get('tipo') == K.TIPO_ORDEN:
@@ -232,7 +249,7 @@ class Engine:
                                             'motivo': motivo, 'segundos': segundos, 'volumen': volumen})
         self._borrar_progreso()   # el riego terminó con normalidad: ya no hay nada que recuperar
 
-    # -- Menú de la estación ----------------------------------------------------
+# -- Menú de la estación ----------------------------------------------------
     def bucle_menu(self):
         print(MENU, flush=True)
         while True:
@@ -253,6 +270,17 @@ class Engine:
                     self.parar_riego(E.FIN_PARADA_MANUAL)
                 else:
                     log("[ENGINE] No hay ningún riego en curso")
+            elif cmd == 'c':
+                if not self.clave_sesion:
+                    log("[ENGINE] Esta estación aún no tiene clave de sesión activa")
+                elif self._clave_respaldo is None:
+                    self._clave_respaldo = self.clave_sesion
+                    self.clave_sesion = generar_clave()
+                    log("[ENGINE] Clave simétrica alterada localmente (simulación de error de clave)")
+                else:
+                    self.clave_sesion = self._clave_respaldo
+                    self._clave_respaldo = None
+                    log("[ENGINE] Clave simétrica original restaurada")
             elif cmd == 'r' and len(partes) == 2 and partes[1].isdigit() and self.productor:
                 if not self.monitor_conectado:
                     log("[ENGINE] Solicitud denegada: La estación está AVERIADA (sin conexión con el Monitor)")
