@@ -1,0 +1,124 @@
+import os
+import socket
+import sys
+import threading
+
+import pytest
+
+from common import auth, credenciales, cripto
+from common.protocolo import CanalTramas
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "WM_Central"))
+from database import BaseDatos  # noqa: E402
+from WM_Central import Central  # noqa: E402
+
+
+# --- Funciones puras ---------------------------------------------------------
+
+def test_prueba_correcta_se_acepta():
+    clave = auth.clave_auth("mi-token")
+    reto = auth.nuevo_reto()
+    assert auth.prueba_valida(clave, reto, auth.calcular_prueba(clave, reto))
+
+
+def test_prueba_con_otro_token_se_rechaza():
+    reto = auth.nuevo_reto()
+    prueba = auth.calcular_prueba(auth.clave_auth("token-falso"), reto)
+    assert not auth.prueba_valida(auth.clave_auth("mi-token"), reto, prueba)
+
+
+def test_una_prueba_no_sirve_para_otro_reto():
+    clave = auth.clave_auth("mi-token")
+    prueba_vieja = auth.calcular_prueba(clave, auth.nuevo_reto())
+    assert not auth.prueba_valida(clave, auth.nuevo_reto(), prueba_vieja)   # repetición capturada
+
+
+def test_la_clave_auth_coincide_con_la_del_registry(tmp_path):
+    conn = credenciales.abrir(str(tmp_path / "bd.db"))
+    token = credenciales.crear(conn, "WS_77", "Parque X", "huella")
+    assert credenciales.datos_auth(conn, "WS_77")[0] == auth.clave_auth(token)
+
+
+# --- Central de punta a punta por sockets ------------------------------------
+# WS_77 y no WS_01: la BD de Central trae WS_01 y WS_02 de ejemplo.
+
+@pytest.fixture
+def central(tmp_path, monkeypatch):
+    from common import auditoria
+    monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(tmp_path / "auditoria.jsonl"))
+    bd = BaseDatos(str(tmp_path / "bd.db"))
+    c = Central(puerto_sockets=0, servidor_kafka="localhost:9092", bd=bd)
+    c.productor = None
+    return c
+
+
+def _registrar(central, ws_id="WS_77"):
+    conn = credenciales.abrir(central.bd.ruta)
+    token = credenciales.crear(conn, ws_id, "Parque X", "huella")
+    conn.close()
+    return token
+
+
+def _conectar(central):
+    """Un Monitor falso unido a Central por un par de sockets locales."""
+    lado_central, lado_monitor = socket.socketpair()
+    threading.Thread(target=central.atender_monitor, args=(lado_central, ("127.0.0.1", 0)),
+                     daemon=True).start()
+    canal = CanalTramas(lado_monitor, timeout=3)
+    canal.saludar()
+    return canal
+
+
+def test_ws_registrada_se_autentica_y_recibe_la_clave_de_sesion(central):
+    token = _registrar(central)
+    canal = _conectar(central)
+
+    clave_sesion = auth.autenticar_monitor(canal, "WS_77", token, "OK")
+
+    ws = central.estaciones["WS_77"]           # Central la crea al autenticarse
+    assert clave_sesion == ws.clave_sesion
+    assert cripto.descifrar(clave_sesion, cripto.cifrar(clave_sesion, "hola")) == "hola"  # es Fernet
+    assert ws.conectada and ws.registrada
+    assert ws.a_dict()["token_activo"] is True
+    conn = credenciales.abrir(central.bd.ruta)
+    assert credenciales.obtener_clave_sesion(conn, "WS_77") == clave_sesion
+    conn.close()
+
+
+def test_ws_no_registrada_se_rechaza(central):
+    canal = _conectar(central)
+    with pytest.raises(auth.ErrorAuth, match="WS_NO_REGISTRADA"):
+        auth.autenticar_monitor(canal, "WS_77", "cualquiera", "OK")
+    assert "WS_77" not in central.estaciones
+
+
+def test_token_incorrecto_se_rechaza(central):
+    _registrar(central)
+    canal = _conectar(central)
+    with pytest.raises(auth.ErrorAuth, match="CREDENCIAL_INVALIDA"):
+        auth.autenticar_monitor(canal, "WS_77", "token-falso", "OK")
+    assert "WS_77" not in central.estaciones
+
+
+def test_ws_dada_de_baja_se_rechaza(central):
+    token = _registrar(central)
+    conn = credenciales.abrir(central.bd.ruta)
+    credenciales.dar_de_baja(conn, "WS_77")
+    conn.close()
+    canal = _conectar(central)
+    with pytest.raises(auth.ErrorAuth, match="WS_NO_REGISTRADA"):
+        auth.autenticar_monitor(canal, "WS_77", token, "OK")
+
+
+def test_segunda_conexion_con_el_mismo_id_se_rechaza(central):
+    token = _registrar(central)
+    primera = _conectar(central)                 # se guarda: si se libera, el socket se cierra
+    auth.autenticar_monitor(primera, "WS_77", token, "OK")
+    with pytest.raises(auth.ErrorAuth, match="ID_YA_CONECTADO"):
+        auth.autenticar_monitor(_conectar(central), "WS_77", token, "OK")
+
+
+def test_prueba_sin_reto_previo_se_rechaza(central):
+    _registrar(central)
+    canal = _conectar(central)
+    assert canal.peticion("PRUEBA#WS_77#abcdef#OK").startswith("KO#AUTH_NO_VALIDO")

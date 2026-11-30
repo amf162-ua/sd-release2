@@ -209,8 +209,8 @@ def desempaquetar_cifrado(clave: str, sobre: dict) -> dict:
     (lanza ErrorCripto si falta clave o el token no es válido).
     Si viene en claro, lo devuelve tal cual.
     """
-    if 'cifrado' not in sobre:
-        return sobre
+    if not isinstance(sobre, dict) or 'cifrado' not in sobre:
+        raise ErrorCripto("Mensaje recibido sin sobre cifrado")
     if not clave:
         raise ErrorCripto("Mensaje cifrado recibido sin clave de sesión activa")
     datos = descifrar(clave, sobre['cifrado'])

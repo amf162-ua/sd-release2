@@ -20,6 +20,7 @@ from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import auditoria                                        # noqa: E402
+from common import auth, credenciales, cripto                      # noqa: E402
 from common import estados as E                                     # noqa: E402
 from common import kafka_utils as K                                 # noqa: E402
 from common.protocolo import CanalTramas, ErrorProtocolo, STX, EOT, construir, separar  # noqa: E402
@@ -48,8 +49,9 @@ class Estacion:
         self.temperatura = None
         self.alerta_clima = None  # None | 'LLUVIA' | 'HELADA'
         self.bloqueo_previo = False   # ¿estaba bloqueada a mano al llegar la alerta?
-        self.clave_sesion = None
-        self.error_comunicacion = None
+        self.registrada = False       # tiene credenciales activas en el Registry
+        self.clave_sesion = None      # clave Fernet de la sesión actual (None = sin token activo)
+        self.error_comunicacion = None  # aviso si llegan mensajes de Kafka que no se pueden descifrar
 
     @property
     def estado(self):
@@ -69,8 +71,8 @@ class Estacion:
             'id': self.id,
             'ubicacion': self.ubicacion,
             'estado': self.estado,
-            'registrada': True,
-            'token_activo': bool(getattr(self, 'clave_sesion', None)),
+            'registrada': self.registrada,
+            'token_activo': bool(self.clave_sesion),
             'caudal': riego.get('caudal', 0.0),
             'volumen': riego.get('volumen', 0.0),
             'segundos': riego.get('segundos', 0),
@@ -81,6 +83,19 @@ class Estacion:
             'alerta_clima': self.alerta_clima,
             'error_comunicacion': self.error_comunicacion
         }
+
+
+class _Cerrar:
+    """Cierra la conexión SQLite al salir del 'with' (sqlite3 solo hace commit/rollback)."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def __enter__(self):
+        return self.conn
+
+    def __exit__(self, *exc):
+        self.conn.close()
 
 
 class Central:
@@ -95,6 +110,14 @@ class Central:
         # Punto 1 de la mecánica: al arrancar se cargan las WS de la BD como DESCONECTADAS
         self.estaciones = {e['id']: Estacion(e['id'], e['ubicacion'], e['bloqueada'])
                            for e in bd.estaciones()}
+        with self._credenciales() as conn:
+            for fila in credenciales.listar(conn):
+                if fila['activa'] and fila['ws_id'] in self.estaciones:
+                    self.estaciones[fila['ws_id']].registrada = True
+
+    def _credenciales(self):
+        """Conexión nueva a la tabla credenciales (compartida con WM_Registry). Úsese con 'with'."""
+        return _Cerrar(credenciales.abrir(self.bd.ruta))
 
     def log(self, texto: str):
         linea = f"{time.strftime('%H:%M:%S')} {texto}"
@@ -117,11 +140,13 @@ class Central:
             'ws_id': solicitud['ws_id'], **extra})
 
     def ordenar(self, ws_id, orden, **datos):
-        payload = {'tipo': K.TIPO_ORDEN, 'ws_id': ws_id, 'orden': orden, **datos}
-        ws = self.estaciones.get(ws_id)
-        if ws and ws.clave_sesion:
-            payload = K.empaquetar_cifrado(ws_id, ws.clave_sesion, payload)
-        self.publicar(K.TOPIC_CENTRAL, ws_id, payload)
+      ws = self.estaciones.get(ws_id)
+      if not ws or not ws.clave_sesion:
+          self.log(f"[CRIPTO] Orden {orden} a {ws_id} no enviada: estación sin clave de sesión activa")
+          return
+      payload = {'tipo': K.TIPO_ORDEN, 'ws_id': ws_id, 'orden': orden, **datos}
+      payload = K.empaquetar_cifrado(ws_id, ws.clave_sesion, payload)
+      self.publicar(K.TOPIC_CENTRAL, ws_id, payload)
     
     # =========================================================================
     # Solicitudes de riego (mecánica, puntos 3-6)
@@ -257,8 +282,6 @@ class Central:
                        motivo=motivo, segundos=segundos, volumen=volumen)
 
     def _descifrar_mensaje_ws(self, topic, raw_msg):
-        if 'cifrado' not in raw_msg:
-            return raw_msg
         ws_id = raw_msg.get('ws_id')
         ws = self.estaciones.get(ws_id)
         if ws is None:
@@ -327,6 +350,7 @@ class Central:
     def atender_monitor(self, conn, addr):
         canal = CanalTramas(conn, timeout=TIMEOUT_MONITOR)
         ws = None
+        pendiente = None     # (ws_id, reto, clave_auth, ubicacion) entre AUTH y PRUEBA
         try:
             canal.esperar_saludo()
             while True:
@@ -337,9 +361,10 @@ class Central:
                     continue
                 campos = separar(canal.recibir(byte))
                 if campos[0] == 'AUTH':
-                    respuesta, ws = self._autenticar(campos, addr, ws)
-                elif campos[0] == 'REGISTRO' and len(campos) >= 3:
-                    respuesta = self._registrar_estacion(campos[1], campos[2], addr)
+                    respuesta, pendiente = self._iniciar_auth(campos, addr, ws)
+                elif campos[0] == 'PRUEBA':
+                    respuesta, ws = self._verificar_prueba(campos, addr, pendiente, ws)
+                    pendiente = None          # un reto sirve para un único intento
                 elif campos[0] == 'ESTADO' and ws and campos[1] == ws.id:
                     respuesta = self._actualizar_salud(ws, campos[2])
                 else:
@@ -353,34 +378,49 @@ class Central:
             if ws:
                 self._desconectar(ws)
 
-    def _autenticar(self, campos, addr, ws_actual):
-        if ws_actual or len(campos) < 3:
+    def _rechazar_auth(self, ws_id, addr, motivo):
+        self.log(f"[AUTH] Rechazada {ws_id} desde {addr[0]}: {motivo}")
+        auditoria.registrar(ws_id, addr[0], "AUTH_KO", f"Autenticación rechazada: {motivo}", ws_id=ws_id)
+        return construir('KO', motivo)
+
+    def _iniciar_auth(self, campos, addr, ws_actual):
+        """Paso 1-2: AUTH#<ws_id> -> RETO#<nonce>, si la WS tiene credenciales activas."""
+        if ws_actual or len(campos) < 2:
+            return construir('KO', 'AUTH_NO_VALIDO'), None
+        ws_id = campos[1]
+        with self._credenciales() as conn:
+            datos = credenciales.datos_auth(conn, ws_id)
+        if datos is None:
+            return self._rechazar_auth(ws_id, addr, 'WS_NO_REGISTRADA'), None
+        reto = auth.nuevo_reto()
+        return construir('RETO', reto), (ws_id, reto, datos[0], datos[1])
+
+    def _verificar_prueba(self, campos, addr, pendiente, ws_actual):
+        """Paso 3-4: PRUEBA#<ws_id>#<hmac>#<salud> -> OK#<ws_id>#<clave_sesion cifrada>."""
+        if ws_actual or pendiente is None or len(campos) < 4 or campos[1] != pendiente[0]:
             return construir('KO', 'AUTH_NO_VALIDO'), ws_actual
-        ws_id, ubicacion = campos[1], campos[2]
+        ws_id, reto, clave, ubicacion = pendiente
+        if not auth.prueba_valida(clave, reto, campos[2]):
+            return self._rechazar_auth(ws_id, addr, 'CREDENCIAL_INVALIDA'), None
         with self.lock:
             ws = self.estaciones.get(ws_id)
             if ws and ws.conectada:
-                self.log(f"[AUTH] Rechazada {ws_id} desde {addr[0]}: ya hay una estación conectada con ese ID")
-                return construir('KO', 'ID_YA_CONECTADO'), None
-            if ws is None:
-                self.log(f"[AUTH] Rechazada {ws_id} desde {addr[0]}: estación NO registrada en CENTRAL")
-                return construir('KO', 'WS_NO_REGISTRADA'), None
+                return self._rechazar_auth(ws_id, addr, 'ID_YA_CONECTADO'), None
+            if ws is None:                    # primera vez que una WS registrada se autentica
+                ws = self.estaciones[ws_id] = Estacion(ws_id, ubicacion)
             ws.ubicacion = ubicacion
+            self.bd.guardar_estacion(ws_id, ubicacion)
+            ws.clave_sesion = cripto.generar_clave()
+            with self._credenciales() as conn:
+                credenciales.guardar_clave_sesion(conn, ws_id, ws.clave_sesion)
+            ws.registrada = True
             ws.conectada = True
-            ws.salud = campos[3] if len(campos) > 3 else E.SALUD_OK
-            self.bd.guardar_estacion(ws_id, ubicacion)
+            ws.salud = campos[3]
             self.log(f"[AUTH] {ws_id} autenticada desde {addr[0]} -> {ws.estado}")
-        return construir('OK', ws_id), ws
-
-    def _registrar_estacion(self, ws_id, ubicacion, addr):
-        with self.lock:
-            if ws_id in self.estaciones:
-                self.log(f"[REGISTRO] {ws_id} ya estaba registrada en CENTRAL")
-                return construir('OK', 'YA_REGISTRADA')
-            self.estaciones[ws_id] = Estacion(ws_id, ubicacion)
-            self.bd.guardar_estacion(ws_id, ubicacion)
-            self.log(f"[REGISTRO] Nueva estación {ws_id} ({ubicacion}) dada de alta desde {addr[0]}")
-            return construir('OK', ws_id)
+        auditoria.registrar(ws_id, addr[0], "AUTH_OK", f"{ws_id} autenticada", ws_id=ws_id)
+        # La clave de sesión viaja cifrada con una clave que solo conocen Central y esa WS
+        sobre = cripto.cifrar(cripto.derivar_clave(clave), ws.clave_sesion)
+        return construir('OK', ws_id, sobre), ws
 
     def _actualizar_salud(self, ws, salud):
         with self.lock:

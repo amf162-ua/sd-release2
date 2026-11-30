@@ -29,3 +29,12 @@ WM_WS/datos/
 
 # Clave privada del Registry: nunca a Git ni dentro de una imagen
 certs/*.key
+
+# Identidad de las estaciones (clave privada RSA y token del Registry)
+identidad/
+**/identidad/
+
+# Datos locales: BD con sus ficheros WAL y log de auditoría
+data/
+*.db-wal
+*.db-shm
