@@ -8,3 +8,4 @@ deploy
 prompts
 *.md
 certs/*.key
+**/identidad/
