@@ -51,6 +51,7 @@ class Monitor:
         self.carpeta = carpeta_identidad
         self.autenticada = False
         self.clave_sesion = None      # la entrega Central al autenticarse
+        self.esperar_reautenticar = False   # tras un reset: no autenticarse hasta que lo pida el operador
         # Mientras no haya un Engine conectado y respondiendo OK la estación no es segura
         self.salud = E.SALUD_KO
         self.cambio_salud = threading.Event()
@@ -65,6 +66,9 @@ class Monitor:
     def bucle_central(self):
         while True:
             canal = None
+            if self.esperar_reautenticar:
+                time.sleep(1)
+                continue
             ident = identidad.cargar(self.carpeta)
             if not ident or not ident.token:
                 if not getattr(self, '_aviso_sin_token', False):
@@ -94,7 +98,12 @@ class Monitor:
                     auth.enviar_estado(canal, self.ws_id, self.clave_sesion, self.salud)
             except (ErrorProtocolo, OSError, auth.ErrorAuth) as e:
                 self.autenticada = False
-                log(f"[MONITOR {self.ws_id}] Imposible conectar con WM_Central ({e}). Reintento en 3s...")
+                if isinstance(e, auth.ErrorAuth) and str(e) == 'REAUTENTICAR':
+                    self.clave_sesion = None
+                    self.esperar_reautenticar = True
+                    log(f"[MONITOR {self.ws_id}] CENTRAL ha revocado las claves. Use la opción 4 del menú")
+                else:
+                    log(f"[MONITOR {self.ws_id}] Imposible conectar con WM_Central ({e}). Reintento en 3s...")
                 if canal:
                     canal.cerrar()
                 time.sleep(3)
@@ -139,6 +148,7 @@ class Monitor:
             "  1) Registrar en el Registry\n"
             "  2) Dar de baja en el Registry\n"
             "  3) Ver estado\n"
+            "  4) Reautenticar en CENTRAL \n"
             "Opción: ")
 
     def bucle_menu(self):
@@ -159,6 +169,12 @@ class Monitor:
                                               self.carpeta, self.ws_id))
             elif opcion == '3':
                 print(registro_ws.texto_estado(self.carpeta, self.ws_id, self.autenticada))
+            elif opcion == '4':
+                if self.esperar_reautenticar:
+                    self.esperar_reautenticar = False
+                    print("Reautenticando en CENTRAL...")
+                else:
+                    print("No hace falta: CENTRAL no ha revocado las clases")
             elif opcion:
                 print("Opción no válida")
 

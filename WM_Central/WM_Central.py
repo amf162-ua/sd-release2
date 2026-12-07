@@ -439,6 +439,22 @@ class Central:
         # La respuesta también va cifrada: así el Monitor sabe que le contesta su Central
         return construir('OK', cripto.cifrar(ws.clave_sesion, {'resultado': 'OK'}))
 
+    def revocar_claves(self, ws_id, ip_origen):
+        """Reset de claves (PUT /ws/{id} RESET_CLAVES): la WS queda sin clave de sesión
+        y no podrá comunicarse hasta que el operador la reautentique desde su Monitor."""
+        with self.lock:
+            ws = self.estaciones.get(ws_id)
+            if ws is None:
+                return False, f"La estación {ws_id} no existe"
+            self._abortar(ws, E.FIN_BLOQUEO)          # con la clave aún viva: PARAR va cifrado
+            ws.clave_sesion = None
+            with self._credenciales() as conn:
+                credenciales.guardar_clave_sesion(conn, ws_id, None)
+        desc = f"Claves de {ws_id} revocadas: debe reautenticarse desde su Monitor"
+        self.log(f"[CRIPTO] {desc}")
+        auditoria.registrar("API_CENTRAL", ip_origen, "CLAVES_RESET", desc, ws_id=ws_id)
+        return True, desc
+
     def _actualizar_salud(self, ws, salud):
         with self.lock:
             if salud != ws.salud:

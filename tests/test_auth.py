@@ -2,6 +2,7 @@ import os
 import socket
 import sys
 import threading
+import time
 
 import pytest
 
@@ -246,3 +247,60 @@ def test_reset_envia_clave_vacia():
 def test_engine_que_no_acepta_la_clave():
     with pytest.raises(auth.ErrorAuth, match="ENGINE_RECHAZA_CLAVE"):
         auth.sincronizar_clave_engine(_CanalFalso("KO"), None, "k2")
+
+# --- Reset de claves -----------------------------------------------------------
+
+def test_reset_borra_la_clave_en_memoria_y_en_bd(central):
+    token = _registrar(central)
+    canal = _conectar(central)
+    auth.autenticar_monitor(canal, "WS_77", token, "OK")
+
+    ok, _ = central.revocar_claves("WS_77", "127.0.0.1")
+
+    assert ok is True
+    assert central.estaciones["WS_77"].clave_sesion is None
+    assert central.estaciones["WS_77"].a_dict()["token_activo"] is False
+    conn = credenciales.abrir(central.bd.ruta)
+    assert credenciales.obtener_clave_sesion(conn, "WS_77") is None
+    conn.close()
+
+
+def test_tras_el_reset_el_monitor_debe_reautenticarse(central):
+    token = _registrar(central)
+    canal = _conectar(central)
+    clave = auth.autenticar_monitor(canal, "WS_77", token, "OK")
+
+    central.revocar_claves("WS_77", "127.0.0.1")
+
+    with pytest.raises(auth.ErrorAuth, match="REAUTENTICAR"):
+        auth.enviar_estado(canal, "WS_77", clave, "OK")
+
+
+def test_reautenticarse_da_una_clave_nueva(central):
+    token = _registrar(central)
+    canal = _conectar(central)
+    vieja = auth.autenticar_monitor(canal, "WS_77", token, "OK")
+    central.revocar_claves("WS_77", "127.0.0.1")
+    canal.cerrar()                                   # el Monitor corta, como hará de verdad
+    time.sleep(0.1)                                  # Central procesa la desconexión
+
+    nueva = auth.autenticar_monitor(_conectar(central), "WS_77", token, "OK")
+
+    assert nueva != vieja                            # la clave antigua ya no sirve
+
+
+def test_reset_de_una_estacion_que_no_existe(central):
+    ok, _ = central.revocar_claves("WS_99", "127.0.0.1")
+    assert ok is False
+
+
+def test_reset_queda_en_auditoria(central):
+    from common import auditoria
+    token = _registrar(central)
+    auth.autenticar_monitor(_conectar(central), "WS_77", token, "OK")
+
+    central.revocar_claves("WS_77", "10.0.0.5")
+
+    ultimo = auditoria.leer_ultimos(1)[0]
+    assert ultimo["accion"] == "CLAVES_RESET"
+    assert ultimo["ip"] == "10.0.0.5"
