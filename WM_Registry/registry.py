@@ -5,13 +5,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from flask import Flask, jsonify, request
 
-from common import certificados, credenciales
+from common import auditoria, certificados, credenciales
 
 app = Flask(__name__)
 app.config['DB_PATH'] = os.environ.get('DB_PATH', 'data/water_management.db')
 
 def bd():
     return credenciales.abrir(app.config['DB_PATH'])
+
+def auditar(accion, descripcion, ws_id):
+    auditoria.registrar("WM_Registry", request.remote_addr, accion, descripcion, ws_id=ws_id)
 
 
 @app.post('/ws')
@@ -43,6 +46,7 @@ def alta():
         conn.close()
 
     # 4. Todo bien -> 201 con el token
+    auditar("REGISTRO", f"Alta de {ws_id} ({ubicacion}) en el Registry", ws_id)
     return jsonify({'ws_id': ws_id, 'token': token}), 201
 
 @app.get('/ws')
@@ -78,6 +82,7 @@ def modificar(ws_id):
     try:
         # Primero la autenticación (401) y después los datos (400)
         if not _token_valido(conn, ws_id):
+            auditar("AUTH_KO", f"Token no válido para {ws_id} en el Registry", ws_id)
             return jsonify({'error': 'Token ausente o no válido'}), 401
         datos = request.get_json(silent=True) or {}
         ubicacion = datos.get('ubicacion')
@@ -94,7 +99,9 @@ def baja(ws_id):
     conn = bd()
     try:
         if not _token_valido(conn, ws_id):
+            auditar("AUTH_KO", f"Token no válido para {ws_id} en el Registry", ws_id)
             return jsonify({'error': 'Token ausente o no válido'}), 401
+        auditar("BAJA", f"Baja de {ws_id} en el Registry", ws_id)
         credenciales.dar_de_baja(conn, ws_id)
     finally:
         conn.close()

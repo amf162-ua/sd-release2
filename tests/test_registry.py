@@ -1,4 +1,5 @@
 from common import certificados
+from common import auditoria
 from WM_Registry import registry
 
 def _registrar(cliente, ws_id, ubicacion="Parque X"):
@@ -169,3 +170,32 @@ def test_delete_correcto_da_de_baja_y_el_token_deja_de_valer(tmp_path):
     r2 = cliente.put('/ws/WS_01', json={'ubicacion': 'Z'},
                      headers={'X-Token': token})
     assert r2.status_code == 401
+
+def test_alta_y_baja_quedan_en_auditoria(tmp_path, monkeypatch):
+    monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(tmp_path / "auditoria.jsonl"))
+    cliente = _cliente(tmp_path)
+    token = _registrar(cliente, "WS_01").get_json()["token"]
+    cliente.delete('/ws/WS_01', headers={'X-Token': token})
+
+    acciones = [e["accion"] for e in auditoria.leer_ultimos(10)]
+    assert acciones == ["REGISTRO", "BAJA"]
+
+
+def test_token_incorrecto_queda_en_auditoria(tmp_path, monkeypatch):
+    monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(tmp_path / "auditoria.jsonl"))
+    cliente = _cliente(tmp_path)
+    _registrar(cliente, "WS_01")
+    cliente.delete('/ws/WS_01', headers={'X-Token': 'falso'})
+
+    ultimo = auditoria.leer_ultimos(1)[0]
+    assert ultimo["accion"] == "AUTH_KO"
+    assert ultimo["ws_id"] == "WS_01"
+
+
+def test_la_auditoria_no_guarda_el_token(tmp_path, monkeypatch):
+    ruta = tmp_path / "auditoria.jsonl"
+    monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(ruta))
+    cliente = _cliente(tmp_path)
+    token = _registrar(cliente, "WS_01").get_json()["token"]
+
+    assert token not in ruta.read_text(encoding="utf-8")
