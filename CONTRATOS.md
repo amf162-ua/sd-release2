@@ -169,8 +169,7 @@ Entrega: semana del 13/12. Quedan cinco semanas de trabajo.
 **Iker**
 - [X] `PUT` y `DELETE` del Registry con `X-Token`; baja = `activa=0`
 - [X] Monitor: generar par RSA + certificado, menú (registrar / baja), llamada HTTPS con certificado fijado
-- [ ] Dockerfile del Registry; volumen de la BD compartida con Central
-  - Pendiente también: `compose.ws.yml` con `stdin_open`/`tty` para el menú y volúmenes para `identidad/` y `registry.pem`.
+- [X] Dockerfile del Registry; volumen de la BD compartida con Central
 
 **Àlex**
 - [X] `api_central.py`: API por recursos (`/ws`, `/operators`, `/irrigations`, `/weather`, `/audit`, `/system`), CORS y `X-API-Key`
@@ -200,11 +199,15 @@ Entrega: semana del 13/12. Quedan cinco semanas de trabajo.
 - [X] Reset de claves: conectar con `PUT /ws/{id}` (`RESET_CLAVES`) de la API de Central y botón; opción **Reautenticar** del Monitor
 - [X] Llamadas a `auditoria.registrar` en registro, autenticación y reset
   - `REGISTRO`, `BAJA` y `AUTH_KO` en el Registry; `AUTH_OK`/`AUTH_KO`, `ERROR` (ESTADO no descifrable) y `CLAVES_RESET` en Central.
-- [ ] Front (Node): estructura y sección de WS
-- [ ] Despliegue: Registry en cloud, `compose.ws.yml` actualizado (lab 2)
+- [X] Front (Node): estructura y sección de WS
+  - `WM_Front/`: Express sirve `public/` y hace de intermediario con API_Central (añade la `X-API-Key`; solo deja pasar los GET y `PUT /ws/{id}`). Estaciones con estado, registrada, token activo y botones Bloquear/Activar/Reset claves; operarios. Dockerfile y servicio `front` en `deploy/cloud/compose.yml` (puerto 3000).
+  - Pendiente: orden a **todas** las WS, **iniciar riego** desde Central y **alta de operario** (estaban en el panel de la R1; la API ya lo admite, falta en el Front y en la lista blanca de `server.js`).
+- [X] Despliegue: Registry en cloud, `compose.ws.yml` actualizado (lab 2)
+  - Monitor con menú (`stdin_open`/`tty`), volumen de identidad por WS y `registry.pem` montado. Probado en local; falta probarlo en AWS y en el lab (semana 5). Guía en `DESPLIEGUE.md`.
 
 **Àlex**
 - [ ] Front (Node): sección de clima, alertas, mensajes de WM_W y errores
+  - Los huecos ya están en `WM_Front/public/index.html` (`#clima`, `#mensajes`, `#auditoria`); en `app.js` basta con escribir las funciones de pintado y añadirlas a `TAREAS`.
 - [ ] Llamadas a `auditoria.registrar` en alertas, riegos y fugas; `GET /auditoria`
   - Hecho: alertas (`ALERTA_CLIMA`, `ALERTA_CANCELADA`), `ERROR` de Kafka y `GET /audit`. Falta `RIEGO_INICIADO`, `RIEGO_FINALIZADO`, `FUGA` y `FUGA_RESUELTA`.
 - [ ] Despliegue: Front y API en cloud, `compose.fo.yml` y WM_W en lab 1
@@ -215,6 +218,8 @@ Entrega: semana del 13/12. Quedan cinco semanas de trabajo.
 #### Semana 5 · 7 – 13 dic · Integración y memoria (juntos)
 
 - [ ] Despliegue completo: cloud (AWS), lab 1 y lab 2, y ensayo del guion de la demo
+  - `DESPLIEGUE.md` actualizado para la R2 (7/12), con el guion de seguridad (S1–S7) y clima (W1–W2).
+- [ ] Volver a registrar una WS tras darla de baja (hoy el Registry responde 409)
 - [ ] Probar los escenarios: registro, auth fallida, reset de claves, alerta de clima con riego en curso, cambio de ciudad en caliente
 - [ ] Capturas del sistema integrado
 - [ ] Memoria: portada, componentes, código, guía de despliegue, justificación del cifrado, capturas y prompts (cada uno redacta su funcionalidad desde la semana 4)
