@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WM Central · Panel</title>
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <header>
+    <h1>Water Management · CENTRAL</h1>
+    <small id="conexion">Conectando con API_Central…</small>
+  </header>
+
+  <main>
+    <!-- ===== Iker: estaciones y operarios ===== -->
+    <section class="ancha">
+      <h2>Estaciones de riego</h2>
+      <div id="estaciones" class="rejilla"></div>
+    </section>
+
+    <section>
+      <h2>Operarios</h2>
+      <ul id="operarios" class="lista"></ul>
+    </section>
+
+    <!-- ===== Àlex: clima, alertas, WM_W, errores y auditoría ===== -->
+    <section>
+      <h2>Clima y alertas</h2>
+      <div id="clima"></div>
+    </section>
+
+    <section>
+      <h2>Mensajes de WM_W y errores</h2>
+      <div id="mensajes"></div>
+    </section>
+
+    <section class="ancha">
+      <h2>Auditoría</h2>
+      <div id="auditoria"></div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

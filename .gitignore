@@ -38,3 +38,6 @@ identidad/
 data/
 *.db-wal
 *.db-shm
+
+# Dependencias de Node del Front (se regeneran con npm install)
+node_modules/

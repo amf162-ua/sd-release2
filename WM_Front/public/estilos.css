@@ -1,0 +1,41 @@
+:root {
+  --fondo: #0f172a; --panel: #1e293b; --borde: #334155; --texto: #e2e8f0; --suave: #94a3b8;
+  --verde: #16a34a; --verde-oscuro: #14532d; --rojo: #dc2626; --naranja: #ea580c; --gris: #64748b;
+  --acento: #0ea5e9;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, "Segoe UI", sans-serif; background: var(--fondo); color: var(--texto); }
+header { padding: 14px 20px; background: #075985; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+header h1 { margin: 0; font-size: 20px; }
+header small { color: #bae6fd; }
+header small.error { color: #fecaca; font-weight: 600; }
+
+main { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; padding: 14px; }
+section { background: var(--panel); border: 1px solid var(--borde); border-radius: 8px; padding: 12px 14px; }
+section.ancha { grid-column: 1 / -1; }
+h2 { margin: 0 0 10px; font-size: 14px; color: #93c5fd; text-transform: uppercase; letter-spacing: .04em; }
+
+/* Tarjetas de estación: el fondo es el estado, como pide el enunciado */
+.rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.ws { border-radius: 8px; padding: 10px 12px; color: #fff; }
+.ws h3 { margin: 0; font-size: 16px; }
+.ws .ubicacion { font-size: 13px; opacity: .9; margin-bottom: 6px; }
+.ws .datos { font-size: 13px; line-height: 1.5; }
+.ws .acciones { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+
+.DISPONIBLE { background: var(--verde); }
+.REGANDO { background: var(--verde); animation: parpadeo 1s steps(1, end) infinite; }
+@keyframes parpadeo { 50% { background: var(--verde-oscuro); } }
+.FUGA { background: var(--rojo); }
+.FUERA_SERVICIO { background: var(--naranja); }
+.DESCONECTADA { background: var(--gris); }
+
+.etiqueta { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 12px; background: rgba(0,0,0,.25); margin-right: 4px; }
+
+button { border: 0; border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 13px; font-weight: 600; color: #fff; cursor: pointer; background: rgba(0,0,0,.3); }
+button:hover { background: rgba(0,0,0,.45); }
+button.reset { background: #7f1d1d; }
+
+.lista { list-style: none; margin: 0; padding: 0; }
+.lista li { padding: 6px 0; border-bottom: 1px solid var(--borde); }
+.vacio { color: var(--suave); font-style: italic; }
