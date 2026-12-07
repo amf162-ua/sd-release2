@@ -5,7 +5,7 @@
 #   docker compose up -d --build
 #
 # Puertos que hay que abrir en el Security Group de la EC2:
-#   9092 Kafka · 5000 sockets de CENTRAL · 8080 panel web de CENTRAL
+#   9092 Kafka · 5000 sockets de CENTRAL · 8080 API de CENTRAL · 8443 WM_Registry (HTTPS)
 
 name: wm-cloud
 
@@ -70,6 +70,18 @@ services:
       API_KEY: ${API_KEY:-cambia-esta-clave-secreta}
     volumes:
       - central-data:/data
+
+  registry:
+    build:
+      context: ../..
+      dockerfile: WM_Registry/Dockerfile
+    container_name: wm-registry
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    volumes:
+      - central-data:/data            # MISMO volumen que central: BD y auditoría compartidas
+      - ../../certs:/app/certs:ro     # par de claves del servidor, solo lectura
 
 volumes:
   central-data:
