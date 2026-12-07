@@ -187,26 +187,26 @@ Entrega: semana del 13/12. Quedan cinco semanas de trabajo.
 - [X] Monitor ↔ Central cifrado (`ESTADO#...`); el Monitor entrega la clave al Engine en `ID#...` y `CLAVE#...`
 
 **Àlex**
-- [ ] Central: banderas `alerta_clima` y `bloqueada`, regla del estado, denegar riegos nuevos con alerta
-- [ ] Riego en curso termina con normalidad y luego pasa a fuera de servicio; al cancelar se restaura
-- [ ] Sobre cifrado en Kafka (`wm-eventos-ws`, `wm-telemetria`, `ORDEN`); Engine cifra y descifra
-- [ ] Campos `ciudad`, `temperatura`, `alerta_clima` en `a_dict()`
+- [X] Central: banderas `alerta_clima` y `bloqueada`, regla del estado, denegar riegos nuevos con alerta
+- [X] Riego en curso termina con normalidad y luego pasa a fuera de servicio; al cancelar se restaura
+- [X] Sobre cifrado en Kafka (`wm-eventos-ws`, `wm-telemetria`, `ORDEN`); Engine cifra y descifra
+- [X] Campos `ciudad`, `temperatura`, `alerta_clima` en `a_dict()`
 
 **Hito:** una WS registrada se autentica y todo su tráfico va cifrado. Una alerta de clima deja la WS fuera de servicio sin cortar el riego.
 
 #### Semana 4 · 30 nov – 6 dic · Reset, Front, auditoría y despliegue
 
 **Iker**
-- [ ] Reset de claves: conectar con `PUT /ws/{id}` (`RESET_CLAVES`) de la API de Central y botón; opción **Reautenticar** del Monitor
-  - **En curso (30/11):** falta `Central.revocar_claves(ws_id, ip)` (tests y código preparados, sin escribir) y después, en el Monitor, que tras `KO#REAUTENTICAR` deje de autenticarse solo hasta elegir **Reautenticar** en el menú.
-- [ ] Llamadas a `auditoria.registrar` en registro, autenticación y reset
-  - Hecho: `AUTH_OK`/`AUTH_KO` y `ERROR` por `ESTADO` no descifrable. Falta registro y baja en el Registry (y el reset, con `revocar_claves`).
+- [X] Reset de claves: conectar con `PUT /ws/{id}` (`RESET_CLAVES`) de la API de Central y botón; opción **Reautenticar** del Monitor
+- [X] Llamadas a `auditoria.registrar` en registro, autenticación y reset
+  - `REGISTRO`, `BAJA` y `AUTH_KO` en el Registry; `AUTH_OK`/`AUTH_KO`, `ERROR` (ESTADO no descifrable) y `CLAVES_RESET` en Central.
 - [ ] Front (Node): estructura y sección de WS
 - [ ] Despliegue: Registry en cloud, `compose.ws.yml` actualizado (lab 2)
 
 **Àlex**
 - [ ] Front (Node): sección de clima, alertas, mensajes de WM_W y errores
 - [ ] Llamadas a `auditoria.registrar` en alertas, riegos y fugas; `GET /auditoria`
+  - Hecho: alertas (`ALERTA_CLIMA`, `ALERTA_CANCELADA`), `ERROR` de Kafka y `GET /audit`. Falta `RIEGO_INICIADO`, `RIEGO_FINALIZADO`, `FUGA` y `FUGA_RESUELTA`.
 - [ ] Despliegue: Front y API en cloud, `compose.fo.yml` y WM_W en lab 1
 - [ ] Si sobra tiempo: SSL/TLS en Kafka (opcional del enunciado)
 
