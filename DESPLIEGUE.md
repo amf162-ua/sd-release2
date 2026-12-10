@@ -14,7 +14,7 @@ Todo corre en Docker. Para entender cómo funciona cada módulo, consulta [GUIA.
 
 ### 1.1. Servicios del proyecto
 
-1. **Servicio `kafka`:** broker Kafka desplegado en Railway con TCP Proxy externo (`<PROXY_KAFKA_HOST>:<PROXY_KAFKA_PORT>`) y red interna (`kafka.railway.internal:9092`).
+1. **Servicio `kafka`:** imagen `apache/kafka:4.3.1` (versión fija, no `latest`), con volumen para los datos. Dos *listeners*: el interno `kafka.railway.internal:9092` (lo usa `core` por la red privada) y el externo en el puerto 9094, publicado con un TCP Proxy (`<PROXY_KAFKA_HOST>:<PROXY_KAFKA_PORT>`) para los PCs del laboratorio. El 9092 **no** se publica: desde fuera no serviría.
 
 2. **Servicio `core`:** construido desde la raíz del repositorio con `Dockerfile.railway`. Arranca `WM_Registry`, `WM_Central` y `API_Central`.
    - Monta un **volumen persistente** en `/data` para conservar la base de datos SQLite (`water_management.db`) entre reinicios y despliegues.
@@ -22,20 +22,21 @@ Todo corre en Docker. Para entender cómo funciona cada módulo, consulta [GUIA.
    - Configura los TCP Proxies de `core`:
      - Sockets de `WM_Central` (`:5000`) → `<PROXY_CENTRAL_HOST>:<PROXY_CENTRAL_PORT>`.
      - Registry (`:8443`) → `<PROXY_REGISTRY_HOST>:<PROXY_REGISTRY_PORT>`. El TCP Proxy **no cifra**: reenvía los bytes tal cual, así que el HTTPS lo hace el propio Registry, de extremo a extremo con el Monitor.
-   - **Certificado del Registry:** la primera vez que arranca `core`, el Registry genera su par en el volumen (`/data/certs/registry.key` y `registry.pem`) y **muestra el certificado en el log** (*Certificado del servidor…*). La clave privada no sale nunca del volumen. Copia ese bloque (de `-----BEGIN CERTIFICATE-----` a `-----END CERTIFICATE-----`, ambas incluidas) para el paso 2.2. Mientras no se borre el volumen, el certificado no cambia.
+   - **Certificado del Registry:** la primera vez que arranca `core`, el Registry genera su par en el volumen (`/data/certs/registry.key` y `registry.pem`) y **muestra el certificado en el log** (*Certificado del servidor…*). La clave privada no sale nunca del volumen. Copia ese bloque (de `-----BEGIN CERTIFICATE-----` a `-----END CERTIFICATE-----`, ambas incluidas) para el paso 2.1 bis. Mientras no se borre el volumen, el certificado no cambia.
    - **No** definas `REGISTRY_TLS=0` en las variables de Railway: el Registry ya no lo admite, siempre sirve HTTPS.
    - Configura las variables necesarias, incluida `API_KEY` (la misma en `core`, `front` y el `.env` de laboratorio) y la configuración de BD/servicios.
 
 3. **Servicio `front`:** desplegado desde la raíz del repositorio con `RAILWAY_DOCKERFILE_PATH=WM_Front/Dockerfile`.
    - Variables:
-     - `API_CENTRAL_URL=https://<tu-dominio-core>.up.railway.app`
+     - `API_CENTRAL_URL=http://core.railway.internal:8080` (red privada de Railway: el Front habla con la API sin salir a internet)
      - `API_KEY=<clave-compartida>`
    - En **Settings → Networking → Generate Domain**, genera el dominio público del panel web (`https://<tu-dominio-front>.up.railway.app`).
 
 ### 1.2. Comprobaciones
 
 - **Panel:** `https://<tu-dominio-front>.up.railway.app`
-- **API / Auditoría:** `https://<tu-dominio-core>.up.railway.app/ws` y `https://<tu-dominio-core>.up.railway.app/audit`, enviando la cabecera `X-API-Key`.
+- **API / Auditoría:** `https://<tu-dominio-core>.up.railway.app/ws` y `https://<tu-dominio-core>.up.railway.app/audit`. Los `GET` no piden clave; los `PUT`, `POST` y `DELETE` necesitan la cabecera `X-API-Key`.
+- **Registry:** en el log de `core` debe aparecer `Running on https://…:8443` (con **https**).
 
 ## 2. PC de estaciones (PC LAB 2)
 
@@ -96,7 +97,7 @@ docker attach ws1-monitor
 
 Pulsa Enter para mostrar el menú y selecciona `1` (**Registrar en el Registry**). Para salir sin detener el contenedor, pulsa `Ctrl+P` y después `Ctrl+Q`. Repite el proceso con `ws2-monitor` si se utiliza `WS_02`.
 
-Si aparece un error `401`, puede deberse a un token antiguo asociado a otra base de datos. Limpia la carpeta de identidad del contenedor y registra de nuevo:
+Si el Monitor dice *ya está registrada (hay token guardado)* pero CENTRAL la rechaza con `WS_NO_REGISTRADA`, el token es de otra base de datos (por ejemplo, tras borrar el volumen de `core`). Limpia la carpeta de identidad del contenedor y registra de nuevo:
 
 ```powershell
 docker exec ws1-monitor sh -c "rm -rf /app/identidad/*"
@@ -165,7 +166,7 @@ docker compose -f compose.fo.yml up -d
 |---|---|---|---|
 | S1 | Registro en el Registry | Crear una WS nueva (sección 6) → menú `1` | Registrada correctamente y autenticada en CENTRAL. |
 | S2 | Autenticación fallida | Alterar el token local en una WS de prueba y reiniciar su monitor | CENTRAL rechaza la autenticación (`CREDENCIAL_INVALIDA`) y registra el evento en auditoría. |
-| S3 | Tráfico cifrado | Inspeccionar mensajes en `wm-telemetria` o `wm-eventos-ws` | Payload cifrado (`{"ws_id": ..., "cifrado": "..."}`), ilegible sin la clave de sesión. |
+| S3 | Tráfico cifrado | Con una WS regando, desde un PC del lab: `docker run --rm apache/kafka:4.3.1 /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server <PROXY_KAFKA_HOST>:<PROXY_KAFKA_PORT> --topic wm-telemetria` (salir con Ctrl+C) | Payload cifrado (`{"ws_id": ..., "cifrado": "..."}`), ilegible sin la clave de sesión. |
 | S4 | Reset de claves | En el panel: Reset claves en WS_01 | Se revoca la clave de sesión; en Monitor, opción `4` para reautenticar y recuperar el estado activo. |
 | S5 | Mensajes no descifrables | En Engine: `c` | CENTRAL avisa de mensajes no comprensibles. Pulsar `c` otra vez → se recupera. |
 | S6 | Auditoría | Consultar `/audit` en la API de core o la pestaña de auditoría del panel | Eventos con fecha, actor, IP, acción y descripción. |
@@ -180,7 +181,7 @@ docker compose -f compose.fo.yml up -d
 
 ### 5.4. Resiliencia (caídas abruptas)
 
-`docker stop` y `Ctrl+C` simulan caídas abruptas.
+`docker stop` y `Ctrl+C` simulan caídas abruptas. En Railway, el Registry y CENTRAL van en el mismo contenedor (`core`): si cualquiera de los dos cae, el contenedor se reinicia entero, así que su caída se prueba con R4.
 
 | # | Qué cae | Qué hacer | Qué se ve | Al volver |
 |---|---|---|---|---|
@@ -189,11 +190,10 @@ docker compose -f compose.fo.yml up -d
 | R3 | Operario | `fo1` pide 20 s y se pulsa `Ctrl+C` | El riego sigue en el panel. | `docker start -ai fo1` → `RESULTADO DE UN SERVICIO ANTERIOR`. |
 | R4 | CENTRAL (core) | Reiniciar/detener `core` en Railway | Panel: API_Central no disponible; Monitor: Imposible conectar con WM_Central. | Al volver `core`, las WS se reautentican con clave nueva. |
 | R5 | Kafka | Reiniciar/detener `kafka` en Railway | Avisos de conexión perdida con el broker. | Al volver Kafka, se restablece el flujo sin reiniciar los clientes. |
-| R6 | Registry | Detener/reiniciar Registry en `core` | Las WS ya registradas siguen operando; registrar nuevas falla hasta que vuelva. | Al volver, permite de nuevo registros y bajas. |
 
 ## 6. Añadir instancias sobre la marcha
 
-Requiere que `compose.ws.yml` esté levantado (crea la red `wm-ws_default` y la imagen `wm-ws`) y que `wm-fo` esté construida. Ejecuta los comandos desde `sd-release2/deploy/lab`.
+La estación nueva se lanza en el **PC LAB 2** y requiere que `compose.ws.yml` esté levantado (crea la red `wm-ws_default` y la imagen `wm-ws`). El operario nuevo se lanza en el **PC LAB 1** y requiere la imagen `wm-fo` (de `compose.fo.yml`); solo necesita llegar a Kafka, así que no hace falta ninguna red de Docker. Ejecuta los comandos desde `sd-release2/deploy/lab`.
 
 ### 6.1. Nueva estación (WS_03)
 
@@ -215,10 +215,10 @@ Pulsa Enter y elige `1` para registrar la estación.
 ### 6.2. Nuevo operario (OP_03 o inexistente OP_99)
 
 ```powershell
-docker run -it --name fo3 --network wm-ws_default `
+docker run -it --name fo3 `
   wm-fo python -u WM_FO/WM_FO.py <PROXY_KAFKA_HOST> <PROXY_KAFKA_PORT> OP_03
 
-docker run --rm -it --network wm-ws_default `
+docker run --rm -it `
   wm-fo python -u WM_FO/WM_FO.py <PROXY_KAFKA_HOST> <PROXY_KAFKA_PORT> OP_99
 ```
 
@@ -235,7 +235,8 @@ docker rm -f ws3-monitor ws3-engine fo3
 | El panel front no carga | Genera el dominio público en Railway (front → Settings → Networking), apuntando al puerto del servidor (`8080`). |
 | El panel muestra `API_Central no disponible` | Revisa `API_CENTRAL_URL` en front y WM_W, y consulta los logs de core. |
 | Los botones del panel muestran `API Key inválida` | `API_KEY` es distinta entre core, front y `deploy/lab/.env`. |
-| Monitor: Registry respondió `401` | Token antiguo de otra BD en `/app/identidad`: limpia `/app/identidad/*` y registra con la opción `1`. |
+| Monitor: *El Registry respondió 409* al registrar | Esa estación ya está dada de alta (activa) con otro token, que este Monitor no tiene. Usa otro ID de estación, o da de baja la original desde el Monitor que tenga su token. |
+| Monitor: *El Registry respondió 401* al dar de baja | El token guardado no es el del Registry (otra BD). Limpia `/app/identidad/*` y vuelve a registrar con la opción `1`. |
 | Monitor: CENTRAL rechazó la autenticación: `WS_NO_REGISTRADA` | La estación no está registrada en la BD actual de core: utiliza la opción `1` del menú del Monitor. |
 | Monitor: *Registry no disponible* | `certs/registry.pem` no es el que muestra el log de `core`, o `REGISTRY_URL` mal escrita. Volver a copiar el certificado (paso 2.1 bis) |
 | Monitor: *La URL del Registry debe ser https://* | `REGISTRY_URL` empieza por `http://`: cambiarla a `https://` |
