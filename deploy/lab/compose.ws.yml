@@ -19,12 +19,12 @@ x-ws: &ws
   env_file: .env
 
 x-monitor: &monitor
-  <<: *ws
-  stdin_open: true                  # menú del Monitor: docker attach wsN-monitor
-  tty: true
-  environment:
-    REGISTRY_URL: https://${REGISTRY_HOST}:${REGISTRY_PORT}
-    CA_REGISTRY: /app/certs/registry.pem
+    <<: *ws
+    stdin_open: true
+    tty: true
+    environment:
+      REGISTRY_URL: ${REGISTRY_URL}
+      CA_REGISTRY: ${CA_REGISTRY:-/app/certs/registry.pem}
 
 x-engine: &engine
   <<: *ws
