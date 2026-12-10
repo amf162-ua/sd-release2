@@ -6,17 +6,19 @@
 const express = require('express');
 const path = require('path');
 
-const PUERTO = Number(process.env.PUERTO || 3000);
+const PUERTO = Number(process.env.PORT || process.env.PUERTO || 3000);
 const API_CENTRAL = (process.env.API_CENTRAL_URL || 'http://localhost:8080').replace(/\/$/, '');
 const API_KEY = process.env.API_KEY || '';
 
 // Qué puede pedir el navegador a través del Front. Todo lo demás se rechaza.
 //  - GET de cualquier entidad (para pintar el panel).
-//  - PUT /ws/{id}: bloquear, activar y reset de claves (botones del panel).
+//  - POST /ws, /operators, /irrigations (altas y riego desde Central, funcionalidad R1).
+//  - PUT /ws/{id}: bloquear, activar y reset de claves (incluye * para todas).
 // PUT/DELETE /weather NO: eso es solo de WM_W, que llama a la API directamente.
 const ENTIDADES = /^\/(ws|operators|irrigations|weather|audit|system)(\/[^/]+)?$/;
 function permitido(metodo, ruta) {
   if (metodo === 'GET') return ENTIDADES.test(ruta);
+  if (metodo === 'POST') return /^\/(ws|operators|irrigations)$/.test(ruta);
   if (metodo === 'PUT') return /^\/ws\/[^/]+$/.test(ruta);
   return false;
 }

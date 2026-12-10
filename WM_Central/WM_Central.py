@@ -48,7 +48,7 @@ class Estacion:
         self.ciudad = ubicacion
         self.temperatura = None
         self.alerta_clima = None  # None | 'LLUVIA' | 'HELADA'
-        self.bloqueo_previo = False   # ¿estaba bloqueada a mano al llegar la alerta?
+        self.ip = "desconocida"
         self.registrada = False       # tiene credenciales activas en el Registry
         self.clave_sesion = None      # clave Fernet de la sesión actual (None = sin token activo)
         self.error_comunicacion = None  # aviso si llegan mensajes de Kafka que no se pueden descifrar
@@ -59,7 +59,7 @@ class Estacion:
             return E.DESCONECTADA
         if self.salud == E.SALUD_KO:
             return E.FUGA
-        if self.bloqueada and not (self.alerta_clima and self.riego):
+        if self.bloqueada or (self.alerta_clima and not self.riego):
             return E.FUERA_SERVICIO
         if self.riego:
             return E.REGANDO
@@ -105,6 +105,8 @@ class Central:
         self.bd = bd
         self.lock = threading.RLock()
         self.registro = deque(maxlen=300)
+        self.mensajes_clima = deque(maxlen=30)
+        self.error_clima = None
         self.productor = None
 
         # Punto 1 de la mecánica: al arrancar se cargan las WS de la BD como DESCONECTADAS
@@ -160,7 +162,8 @@ class Central:
         with self.lock:
             ws = self.estaciones.get(ws_id)
             motivo = None
-            if sol['origen'] == 'FO' and not self.bd.existe_operario(sol['operator_id']):
+            op_invalido = sol['origen'] == 'FO' and not self.bd.existe_operario(sol['operator_id'])
+            if op_invalido:
                 motivo = f"El operario {sol['operator_id']} no está dado de alta en CENTRAL"
             elif ws is None:
                 motivo = f"La estación {ws_id} no existe"
@@ -172,6 +175,14 @@ class Central:
                 motivo = f'Duración no válida (1-{DURACION_MAXIMA} s)'
 
             if motivo:
+                if op_invalido:
+                    auditoria.registrar(
+                        sol.get('operator_id', 'FO'),
+                        sol.get('ip', 'kafka'),
+                        "AUTH_KO",
+                        motivo,
+                        ws_id=ws_id,
+                    )
                 self.notificar(sol, 'DENEGADA', motivo)
                 return
 
@@ -202,20 +213,31 @@ class Central:
                 return
 
             if tipo == 'ENGINE_LISTO':
-                # El Engine acaba de (re)arrancar: le recordamos si está bloqueado
+                # El Engine acaba de (re)arrancar: le recordamos si está bloqueado o en alerta
                 self.log(f"[{ws_id}] Engine conectado a Kafka")
                 if ws.riego:
                     self._finalizar_riego(ws, E.FIN_DESCONEXION, ws.riego['segundos'], ws.riego['volumen'])
-                self.ordenar(ws_id, 'BLOQUEAR' if ws.bloqueada else 'ACTIVAR')
+                self.ordenar(ws_id, 'BLOQUEAR' if (ws.bloqueada or ws.alerta_clima) else 'ACTIVAR')
 
             elif tipo == 'RIEGO_INICIADO':
                 sol = ws.pendiente
                 if not sol or sol['order_id'] != ev.get('order_id'):
                     return
                 ws.pendiente = None
+                ip_riego = sol.get('ip') or ws.ip
                 ws.riego = {'order_id': sol['order_id'], 'operator_id': sol['operator_id'],
-                            'duracion': sol['duracion'], 'caudal': 0.0, 'volumen': 0.0, 'segundos': 0}
+                            'duracion': sol['duracion'], 'caudal': 0.0, 'volumen': 0.0,
+                            'segundos': 0, 'ip': ip_riego, 'inicio_ts': time.monotonic()}
                 self.notificar(sol, 'AUTORIZADA', f'Electroválvula de {ws_id} abierta. Riego en curso.')
+                auditoria.registrar(
+                    sol['operator_id'],
+                    ip_riego,
+                    "RIEGO_INICIADO",
+                    f"Riego {sol['order_id']} iniciado en {ws_id} ({sol['duracion']} s)",
+                    ws_id=ws_id,
+                    order_id=sol['order_id'],
+                    duracion=sol['duracion'],
+                )
 
             elif tipo == 'RIEGO_RECHAZADO':
                 sol = ws.pendiente
@@ -236,6 +258,11 @@ class Central:
                     self._registrar_riego(ws.id, ev['order_id'], ev['operator_id'],
                                           ev.get('motivo'), segundos, volumen)
 
+            elif tipo == 'ESTADO_ACTUAL':
+                ws.error_comunicacion = None
+                if not ev.get('regando') and ws.riego:
+                    self._finalizar_riego(ws, E.FIN_DESCONEXION, ws.riego['segundos'], ws.riego['volumen'])
+
     def procesar_telemetria(self, t, atrasado=False):
         with self.lock:
             ws = self.estaciones.get(t.get('ws_id'))
@@ -255,7 +282,10 @@ class Central:
     def _finalizar_riego(self, ws, motivo, segundos, volumen):
         """Cierra el riego en curso de la WS y lo registra."""
         riego, ws.riego = ws.riego, None
-        self._registrar_riego(ws.id, riego['order_id'], riego['operator_id'], motivo, segundos, volumen)
+        self._registrar_riego(ws.id, riego['order_id'], riego['operator_id'], motivo,
+                              segundos, volumen, ip_origen=riego.get('ip') or ws.ip)
+        if ws.bloqueada or ws.alerta_clima:
+            self.ordenar(ws.id, 'BLOQUEAR')
 
     def _riego_recuperado(self, ws_id, ev, segundos, volumen):
         """
@@ -264,15 +294,23 @@ class Central:
         se corrige con los datos reales de la estación. Si no lo tenía, se registra sin más.
         """
         order_id, operator_id = ev['order_id'], ev['operator_id']
+        ws = self.estaciones.get(ws_id)
+        ip_ws = ws.ip if ws else "kafka"
         if not self.bd.actualizar_riego(order_id, segundos, volumen, E.FIN_AVERIA):
-            self._registrar_riego(ws_id, order_id, operator_id, E.FIN_AVERIA, segundos, volumen)
+            self._registrar_riego(ws_id, order_id, operator_id, E.FIN_AVERIA, segundos, volumen, ip_origen=ip_ws)
             return
         sol = {'order_id': order_id, 'operator_id': operator_id, 'ws_id': ws_id}
         self.notificar(sol, 'RESUMEN', f'Estado final enviado por la estación tras recuperarse de la '
                                        f'avería: {volumen} L en {segundos} s',
                        motivo=E.FIN_AVERIA, segundos=segundos, volumen=volumen)
+        auditoria.registrar(
+            ws_id, ip_ws, "RIEGO_FINALIZADO",
+            f"Riego {order_id} actualizado tras avería: {volumen} L en {segundos} s",
+            ws_id=ws_id, order_id=order_id, operator_id=operator_id,
+            motivo=E.FIN_AVERIA, segundos=segundos, volumen=volumen,
+        )
 
-    def _registrar_riego(self, ws_id, order_id, operator_id, motivo, segundos, volumen):
+    def _registrar_riego(self, ws_id, order_id, operator_id, motivo, segundos, volumen, ip_origen=None):
         """Guarda el riego en la BD y envía el resumen al operario (solo la primera vez)."""
         if not self.bd.guardar_riego(order_id, ws_id, operator_id, segundos, volumen, motivo):
             self.log(f"[{ws_id}] Fin de riego {order_id} repetido: ya estaba registrado")
@@ -280,6 +318,14 @@ class Central:
         sol = {'order_id': order_id, 'operator_id': operator_id, 'ws_id': ws_id}
         self.notificar(sol, 'RESUMEN', f'Riego finalizado ({motivo}): {volumen} L en {segundos} s',
                        motivo=motivo, segundos=segundos, volumen=volumen)
+        ws = self.estaciones.get(ws_id)
+        ip_evento = ip_origen or (ws.ip if ws else "kafka")
+        auditoria.registrar(
+            ws_id, ip_evento, "RIEGO_FINALIZADO",
+            f"Riego {order_id} finalizado ({motivo}): {volumen} L en {segundos} s",
+            ws_id=ws_id, order_id=order_id, operator_id=operator_id,
+            motivo=motivo, segundos=segundos, volumen=volumen,
+        )
 
     def _descifrar_mensaje_ws(self, topic, raw_msg):
         ws_id = raw_msg.get('ws_id')
@@ -328,6 +374,13 @@ class Central:
         """Publica cada 2 s el estado de todas las WS y los últimos riegos para los operarios."""
         while True:
             time.sleep(2)
+            with self.lock:
+                ahora = time.monotonic()
+                for ws in self.estaciones.values():
+                    if ws.riego and 'inicio_ts' in ws.riego:
+                        if (ahora - ws.riego['inicio_ts']) > (ws.riego['duracion'] + 4):
+                            self.log(f"[TIMEOUT] Riego en {ws.id} superó {ws.riego['duracion']}s sin cierre; liberando estación")
+                            self._finalizar_riego(ws, E.FIN_DESCONEXION, ws.riego['segundos'], ws.riego['volumen'])
             self.publicar(K.TOPIC_CENTRAL, 'CENTRAL', {
                 'tipo': K.TIPO_ESTADO_RED,
                 'estaciones': self.foto_estaciones(),
@@ -415,6 +468,8 @@ class Central:
                 credenciales.guardar_clave_sesion(conn, ws_id, ws.clave_sesion)
             ws.registrada = True
             ws.conectada = True
+            ws.error_comunicacion = None
+            ws.ip = addr[0]
             ws.salud = campos[3]
             self.log(f"[AUTH] {ws_id} autenticada desde {addr[0]} -> {ws.estado}")
         auditoria.registrar(ws_id, addr[0], "AUTH_OK", f"{ws_id} autenticada", ws_id=ws_id)
@@ -461,9 +516,12 @@ class Central:
                 ws.salud = salud
                 if salud == E.SALUD_KO:
                     self.log(f"[FUGA] {ws.id}: avería detectada por el Monitor")
+                    auditoria.registrar(ws.id, ws.ip, "FUGA", f"Avería/fuga detectada en {ws.id}", ws_id=ws.id)
                     self._abortar(ws, E.FIN_FUGA)
                 else:
                     self.log(f"[FUGA] {ws.id}: avería resuelta -> {ws.estado}")
+                    auditoria.registrar(ws.id, ws.ip, "FUGA_RESUELTA",
+                                        f"Avería/fuga resuelta en {ws.id} -> {ws.estado}", ws_id=ws.id)
         return construir('OK')
 
     def _desconectar(self, ws):
@@ -489,14 +547,14 @@ class Central:
     def _destinos(self, ws_id):
         return list(self.estaciones.values()) if ws_id == '*' else [self.estaciones[ws_id]]
 
-    def orden_central(self, orden, ws_id, duracion=10):
+    def orden_central(self, orden, ws_id, duracion=10, ip_origen="CENTRAL"):
         with self.lock:
             if ws_id != '*' and ws_id not in self.estaciones:
                 return f"La estación {ws_id} no existe"
             for ws in self._destinos(ws_id):
                 if orden == 'REGAR':
                     self.procesar_solicitud({'operator_id': 'CENTRAL', 'ws_id': ws.id,
-                                             'duracion': duracion, 'origen': 'CENTRAL'})
+                                             'duracion': duracion, 'origen': 'CENTRAL', 'ip': ip_origen})
                 elif orden == 'BLOQUEAR':
                     ws.bloqueada = True
                     self.bd.marcar_bloqueada(ws.id, True)
@@ -506,8 +564,11 @@ class Central:
                 elif orden == 'ACTIVAR':
                     ws.bloqueada = False
                     self.bd.marcar_bloqueada(ws.id, False)
-                    self.ordenar(ws.id, 'ACTIVAR')
-                    self.log(f"[CENTRAL] {ws.id} -> ACTIVADA ({ws.estado})")
+                    if not ws.alerta_clima:
+                        self.ordenar(ws.id, 'ACTIVAR')
+                        self.log(f"[CENTRAL] {ws.id} -> ACTIVADA ({ws.estado})")
+                    else:
+                        self.log(f"[CENTRAL] {ws.id} desbloqueada manualmente; sigue FUERA DE SERVICIO por alerta {ws.alerta_clima}")
                 else:
                     return f"Orden desconocida: {orden}"
         return f"Orden {orden} enviada a {'todas las estaciones' if ws_id == '*' else ws_id}"
@@ -537,20 +598,60 @@ class Central:
         threading.Thread(target=self.bucle_estado_red, daemon=True).start()
         iniciar_api(self, puerto_panel)   # bloquea el hilo principal
 
+    def _registrar_mensaje_clima(self, tipo, texto, ws_id=None):
+        self.mensajes_clima.append({
+            "ts": time.strftime("%H:%M:%S"),
+            "tipo": tipo,
+            "ws_id": ws_id,
+            "texto": texto,
+        })
+
+    def reportar_estado_clima(self, disponible, error=None, ip_origen="WM_W"):
+        with self.lock:
+            if disponible:
+                if self.error_clima is not None:
+                    self.error_clima = None
+                    msg = "Conexión con OpenWeather restablecida"
+                    self.log(f"[CLIMA] {msg}")
+                    self._registrar_mensaje_clima("INFO", msg)
+                    auditoria.registrar("WM_W", ip_origen, "ESTADO_WS", msg)
+                return True, "Clima disponible"
+            texto = error or "Imposible acceder al clima. Conexión con OpenWeather no disponible."
+            cambio = self.error_clima != texto
+            self.error_clima = texto
+        if cambio:
+            self.log(f"[CLIMA] {texto}")
+            self._registrar_mensaje_clima("ERROR", texto)
+            auditoria.registrar("WM_W", ip_origen, "ERROR", texto)
+        return True, texto
+
+    def actualizar_clima_normal(self, ws_id, temperatura=None, ciudad=None, ip_origen="WM_W"):
+        with self.lock:
+            ws = self.estaciones.get(ws_id)
+            if ws is None:
+                return False, f"La estación {ws_id} no existe"
+            self.error_clima = None
+            if ciudad:
+                ws.ciudad = ciudad
+            if temperatura is not None:
+                ws.temperatura = temperatura
+            tenia_alerta = ws.alerta_clima is not None
+        if tenia_alerta:
+            return self.cancelar_alerta_clima(ws_id, ip_origen=ip_origen)
+        return True, f"Clima favorable en {ws_id} ({ws.ciudad}, {ws.temperatura} °C)"
+
     def registrar_alerta_clima(self, ws_id, motivo, temperatura=None, ciudad=None, ip_origen="WM_W"):
         with self.lock:
             ws = self.estaciones.get(ws_id)
             if ws is None:
                 return False, f"La estación {ws_id} no existe"
+            self.error_clima = None
+            previa = ws.alerta_clima
             if ciudad:
                 ws.ciudad = ciudad
             if temperatura is not None:
                 ws.temperatura = temperatura
-            if ws.alerta_clima is None:          # primera alerta: recuerda si ya estaba bloqueada
-                ws.bloqueo_previo = ws.bloqueada
             ws.alerta_clima = motivo
-            ws.bloqueada = True
-            self.bd.marcar_bloqueada(ws.id, True)
             if ws.pendiente:
                 sol, ws.pendiente = ws.pendiente, None
                 self.notificar(sol, 'DENEGADA', f'Activación cancelada por alerta climática ({motivo})')
@@ -558,39 +659,52 @@ class Central:
                 self.ordenar(ws.id, 'BLOQUEAR')
 
         desc = f"Alerta {motivo} en {ws_id} ({ws.ciudad}, {temperatura} °C)"
-        self.log(f"[CLIMA] {desc} -> FUERA DE SERVICIO")
-        auditoria.registrar("WM_W", ip_origen, "ALERTA_CLIMA", desc,
-                            ws_id=ws_id, motivo=motivo, temperatura=temperatura, ciudad=ws.ciudad)
+        if previa != motivo:
+            self.log(f"[CLIMA] {desc} -> FUERA DE SERVICIO")
+            self._registrar_mensaje_clima("ALERTA", desc, ws_id=ws_id)
+            auditoria.registrar("WM_W", ip_origen, "ALERTA_CLIMA", desc,
+                                ws_id=ws_id, motivo=motivo, temperatura=temperatura, ciudad=ws.ciudad)
         return True, desc
 
-    def cancelar_alerta_clima(self, ws_id, ip_origen="WM_W"):
+    def cancelar_alerta_clima(self, ws_id, temperatura=None, ciudad=None, ip_origen="WM_W"):
         with self.lock:
             ws = self.estaciones.get(ws_id)
             if ws is None:
                 return False, f"La estación {ws_id} no existe"
+            self.error_clima = None
+            if ciudad:
+                ws.ciudad = ciudad
+            if temperatura is not None:
+                ws.temperatura = temperatura
             if ws.alerta_clima is None:          # nada que cancelar (DELETE idempotente)
                 return True, f"{ws_id} no tenía alerta climática activa"
             ws.alerta_clima = None
-            if not ws.bloqueo_previo:            # solo se desbloquea si el bloqueo era del clima
-                ws.bloqueada = False
-                self.bd.marcar_bloqueada(ws.id, False)
+            if not ws.bloqueada:                 # solo se desbloquea si no hay bloqueo manual
                 self.ordenar(ws.id, 'ACTIVAR')
 
         desc = f"Alerta climática cancelada en {ws_id} ({ws.ciudad}) -> {ws.estado}"
         self.log(f"[CLIMA] {desc}")
+        self._registrar_mensaje_clima("OK", desc, ws_id=ws_id)
         auditoria.registrar("WM_W", ip_origen, "ALERTA_CANCELADA", desc,
-                            ws_id=ws_id, ciudad=ws.ciudad)
+                            ws_id=ws_id, ciudad=ws.ciudad, temperatura=ws.temperatura)
         return True, desc
 
 
 def main():
+    env = os.environ.get
     p = argparse.ArgumentParser(prog='WM_Central', description='Central de la red de riego')
-    p.add_argument('puerto_sockets', type=int, help='Puerto que se ofrece a los WM_WS_M')
-    p.add_argument('ip_broker', help='IP del broker Kafka (o ip:puerto)')
-    p.add_argument('puerto_broker', nargs='?', default='9092')
-    p.add_argument('--panel', type=int, default=8080, help='Puerto del panel web (por defecto 8080)')
-    p.add_argument('--db', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'water_management.db'))
+    p.add_argument('puerto_sockets', type=int, nargs='?', default=int(env('PUERTO_SOCKETS', '5000')),
+                   help='Puerto que se ofrece a los WM_WS_M (o variable PUERTO_SOCKETS)')
+    p.add_argument('ip_broker', nargs='?', default=env('KAFKA_BROKER'),
+                   help='IP del broker Kafka, o ip:puerto (o variable KAFKA_BROKER)')
+    p.add_argument('puerto_broker', nargs='?', default=env('KAFKA_PORT', '9092'))
+    p.add_argument('--panel', type=int, default=int(env('PORT') or env('PUERTO_PANEL') or 8080),
+                   help='Puerto del panel/API web (PORT en Railway)')
+    p.add_argument('--db', default=env('DB_PATH') or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'data', 'water_management.db'))
     args = p.parse_args()
+    if not args.ip_broker:
+        p.error('Falta el broker Kafka: pásalo como argumento o en la variable KAFKA_BROKER')
 
     central = Central(args.puerto_sockets, K.bootstrap(args.ip_broker, args.puerto_broker), BaseDatos(args.db))
     try:

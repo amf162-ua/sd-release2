@@ -62,12 +62,14 @@ services:
     depends_on:
       init-topics:
         condition: service_completed_successfully
+    command: python -u WM_Central/WM_Central.py 5000 broker 29092 --db /data/water_management.db
     ports:
-      - "5000:5000"
+      - "5001:5000"
       - "8080:8080"
     environment:
       KAFKA_BROKER: broker:29092
       API_KEY: ${API_KEY:-cambia-esta-clave-secreta}
+      AUDITORIA_PATH: /data/auditoria.jsonl
     volumes:
       - central-data:/data
 
@@ -79,10 +81,12 @@ services:
     restart: unless-stopped
     ports:
       - "8443:8443"
+    environment:
+      DB_PATH: /data/water_management.db
+      AUDITORIA_PATH: /data/auditoria.jsonl
     volumes:
       - central-data:/data            # MISMO volumen que central: BD y auditoría compartidas
       - ../../certs:/app/certs:ro     # par de claves del servidor, solo lectura
-
   front:
     build:
       context: ../..

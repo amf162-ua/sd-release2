@@ -90,6 +90,33 @@ def test_oficina_clima_notifica_alerta_y_cancelacion(tmp_path):
     assert llamadas_http[1][1].endswith("/weather/WS_01")
 
 
+def test_oficina_clima_reporta_ok_sin_repetir_si_no_cambia(tmp_path):
+    fichero_ciudades = tmp_path / "ciudades.txt"
+    fichero_ciudades.write_text("WS_01 Alicante\n", encoding="utf-8")
+
+    with patch.object(WM_W.threading.Thread, "start"):
+        oficina = WM_W.OficinaClima(
+            api_key="fake-key",
+            url_central="http://localhost:8080",
+            fichero_ciudades=str(fichero_ciudades),
+        )
+
+    llamadas_http = []
+    oficina._enviar_http = lambda metodo, url, payload=None: llamadas_http.append((metodo, url, payload))
+
+    info = {"ciudad": "Alicante", "temp": 21.0, "estado": "OK", "descripcion": "despejado"}
+    oficina._notificar_central("WS_01", info)
+    oficina._notificar_central("WS_01", info)
+    assert len(llamadas_http) == 1
+    assert llamadas_http[0] == ("PUT", "http://localhost:8080/weather/WS_01", {
+        "motivo": "OK", "temperatura": 21.0, "ciudad": "Alicante"
+    })
+
+    # Si cambia la temperatura, vuelve a notificar
+    oficina._notificar_central("WS_01", {"ciudad": "Alicante", "temp": 22.0, "estado": "OK", "descripcion": "despejado"})
+    assert len(llamadas_http) == 2
+
+
 def test_riego_en_curso_termina_normal_y_luego_pasa_a_fuera_servicio(tmp_path, monkeypatch):
     monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(tmp_path / "auditoria.jsonl"))
     bd = BaseDatos(str(tmp_path / "test.db"))
@@ -158,3 +185,35 @@ def test_cancelar_sin_alerta_no_toca_la_estacion(tmp_path, monkeypatch):
     ok, _ = central.cancelar_alerta_clima("WS_01")       # DELETE idempotente
     assert ok is True
     assert ws.bloqueada is True
+
+
+def test_alerta_clima_no_persiste_como_bloqueo_manual_y_bloquea_engine_al_acabar_riego(tmp_path, monkeypatch):
+    monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(tmp_path / "auditoria.jsonl"))
+    from common.cripto import generar_clave
+
+    bd = BaseDatos(str(tmp_path / "test.db"))
+    bd.guardar_estacion("WS_01", "Alicante")
+    bd.guardar_operario("OP_01", "Laura")
+
+    central = Central(puerto_sockets=0, servidor_kafka="localhost:9092", bd=bd)
+    ws = central.estaciones["WS_01"]
+    ws.conectada = True
+    ws.clave_sesion = generar_clave()
+    enviados = []
+    central.publicar = lambda topic, key, msg: enviados.append((topic, key, msg))
+
+    ws.riego = {"order_id": "ORD-2", "operator_id": "OP_01", "duracion": 10, "caudal": 15.0, "volumen": 1.0, "segundos": 4}
+    central.registrar_alerta_clima("WS_01", "LLUVIA", temperatura=12.0, ciudad="Alicante")
+    assert enviados == []                                # en curso: no corta ni bloquea todavía
+    assert central.bd.estaciones()[0]["bloqueada"] is False
+
+    central.procesar_evento({
+        "ws_id": "WS_01", "evento": "RIEGO_FINALIZADO", "order_id": "ORD-2",
+        "operator_id": "OP_01", "motivo": "COMPLETADO", "segundos": 10, "volumen": 2.5,
+    })
+    assert ws.estado == "FUERA_SERVICIO"
+    assert len(enviados) >= 1                            # ahora sí envía ORDEN BLOQUEAR al Engine
+
+    # Si Central se reinicia, la alerta no queda grabada como bloqueo manual permanente en BD
+    central_reiniciada = Central(puerto_sockets=0, servidor_kafka="localhost:9092", bd=BaseDatos(bd.ruta))
+    assert central_reiniciada.estaciones["WS_01"].bloqueada is False

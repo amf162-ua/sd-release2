@@ -129,3 +129,16 @@ def test_actualizar_ubicacion_cambia_el_valor(tmp_path):
 def test_actualizar_ubicacion_inexistente_devuelve_false(tmp_path):
     conn = credenciales.abrir(str(tmp_path / "test.db"))
     assert credenciales.actualizar_ubicacion(conn, "WS_99", "Jardines Y") is False
+
+
+def test_reregistrar_tras_baja_reactiva_y_da_nuevo_token(tmp_path):
+    conn = credenciales.abrir(str(tmp_path / "test.db"))
+    token_viejo = credenciales.crear(conn, "WS_01", "Parque X", "huella1")
+    credenciales.dar_de_baja(conn, "WS_01")
+
+    token_nuevo = credenciales.crear(conn, "WS_01", "Parque Y", "huella2")
+    assert token_nuevo != token_viejo
+    assert credenciales.verificar_token(conn, "WS_01", token_viejo) is False
+    assert credenciales.verificar_token(conn, "WS_01", token_nuevo) is True
+    assert credenciales.obtener(conn, "WS_01")["activa"] == 1
+    assert credenciales.obtener(conn, "WS_01")["ubicacion"] == "Parque Y"

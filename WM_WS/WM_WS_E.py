@@ -291,6 +291,11 @@ class Engine:
                     self.clave_sesion = self._clave_respaldo
                     self._clave_respaldo = None
                     log("[ENGINE] Clave simétrica original restaurada")
+                    if self.productor:
+                        self.publicar(K.TOPIC_EVENTOS_WS, {
+                            'evento': 'ESTADO_ACTUAL',
+                            'regando': bool(self.riego),
+                        })
             elif cmd == 'r' and len(partes) == 2 and partes[1].isdigit() and self.productor:
                 if not self.monitor_conectado:
                     log("[ENGINE] Solicitud denegada: La estación está AVERIADA (sin conexión con el Monitor)")

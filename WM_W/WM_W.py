@@ -87,6 +87,8 @@ class OficinaClima:
         self.ciudades = {}          # {ws_id: ciudad}
         self.ultimos_datos = {}     # {ws_id: {'ciudad', 'temp', 'estado', 'descripcion'}}
         self.alertas_activas = {}   # {ws_id: 'LLUVIA' | 'HELADA'}
+        self._ultimo_clima_enviado = {}  # {ws_id: (ciudad, temp, estado)}
+        self._openweather_caido = False
         self._ultima_modificacion = 0.0
 
         self._asegurar_fichero_inicial()
@@ -177,6 +179,7 @@ class OficinaClima:
                 log(f"[CLIMA] ALERTA en {ws_id} ({info['ciudad']}): {estado} "
                     f"({info['temp']} °C, {info['descripcion']})")
             self.alertas_activas[ws_id] = estado
+            self._ultimo_clima_enviado[ws_id] = (info["ciudad"], info["temp"], estado)
             if self.url_central:
                 self._enviar_http("PUT", f"{self.url_central}/weather/{ws_id}", {
                     "motivo": estado,
@@ -184,12 +187,33 @@ class OficinaClima:
                     "ciudad": info["ciudad"],
                 })
         else:
+            clave_actual = (info["ciudad"], info["temp"], "OK")
             if previo is not None:
                 log(f"[CLIMA] ALERTA CANCELADA en {ws_id} ({info['ciudad']}): "
                     f"clima favorable ({info['temp']} °C, {info['descripcion']})")
                 del self.alertas_activas[ws_id]
+                self._ultimo_clima_enviado[ws_id] = clave_actual
                 if self.url_central:
-                    self._enviar_http("DELETE", f"{self.url_central}/weather/{ws_id}")
+                    self._enviar_http("DELETE", f"{self.url_central}/weather/{ws_id}", {
+                        "temperatura": info["temp"],
+                        "ciudad": info["ciudad"],
+                    })
+            elif self._ultimo_clima_enviado.get(ws_id) != clave_actual:
+                self._ultimo_clima_enviado[ws_id] = clave_actual
+                if self.url_central:
+                    self._enviar_http("PUT", f"{self.url_central}/weather/{ws_id}", {
+                        "motivo": "OK",
+                        "temperatura": info["temp"],
+                        "ciudad": info["ciudad"],
+                    })
+
+    def _reportar_estado_openweather(self, disponible, error=None):
+        if not self.url_central:
+            return
+        payload = {"disponible": disponible}
+        if error:
+            payload["error"] = error
+        self._enviar_http("PUT", f"{self.url_central}/weather", payload)
 
     def _enviar_http(self, metodo, url, payload=None):
         """Envía petición REST a API_Central con cabecera X-API-Key."""
@@ -212,9 +236,13 @@ class OficinaClima:
             with self._lock:
                 items = list(self.ciudades.items())
 
+            hubo_exito = False
+            error_conexion = None
+
             for ws_id, ciudad in items:
                 try:
                     info = consultar_openweather(ciudad, self.api_key)
+                    hubo_exito = True
                     with self._lock:
                         self.ultimos_datos[ws_id] = info
                     self._notificar_central(ws_id, info)
@@ -222,11 +250,22 @@ class OficinaClima:
                     if e.code == 404:
                         log(f"[WM_W] Ciudad no encontrada en OpenWeather para {ws_id}: '{ciudad}'")
                     elif e.code == 401:
+                        error_conexion = "Imposible acceder al clima. Conexión con OpenWeather no disponible (API Key inválida)."
                         log("[WM_W] Error 401: OPENWEATHER_KEY inválida o aún no activada.")
                     else:
+                        error_conexion = "Imposible acceder al clima. Conexión con OpenWeather no disponible."
                         log(f"[WM_W] Error HTTP {e.code} consultando '{ciudad}'")
                 except Exception as e:
-                    log(f"[WM_W] Error de red consultando '{ciudad}': {e}")
+                    error_conexion = "Imposible acceder al clima. Conexión con OpenWeather no disponible."
+                    log(f"[WM_W] Imposible acceder al clima. Conexión con OpenWeather no disponible ({ciudad}: {e})")
+
+            if items:
+                if hubo_exito and self._openweather_caido:
+                    self._openweather_caido = False
+                    self._reportar_estado_openweather(True)
+                elif not hubo_exito and error_conexion and not self._openweather_caido:
+                    self._openweather_caido = True
+                    self._reportar_estado_openweather(False, error_conexion)
 
             time.sleep(INTERVALO_CONSULTA)
 
@@ -301,10 +340,14 @@ if __name__ == "__main__":
     if len(sys.argv) >= 2:
         url_central = sys.argv[1]
     else:
-        host = os.getenv("CENTRAL_HOST", "").strip()
-        puerto = os.getenv("API_CENTRAL_PORT", "8080").strip()
-        # Si aún tiene la IP de ejemplo 1.2.3.4, no intenta conectar a API_Central todavía
-        url_central = f"http://{host}:{puerto}" if host and host != "1.2.3.4" else None
+        url_env = os.getenv("API_CENTRAL_URL", "").strip()
+        if url_env and "1.2.3.4" not in url_env:
+            url_central = url_env
+        else:
+            host = os.getenv("CENTRAL_HOST", "").strip()
+            puerto = os.getenv("API_CENTRAL_PORT", "8080").strip()
+            # Si aún tiene la IP de ejemplo 1.2.3.4, no intenta conectar a API_Central todavía
+            url_central = f"http://{host}:{puerto}" if host and host != "1.2.3.4" else None
 
     fichero = sys.argv[2] if len(sys.argv) >= 3 else FICHERO_DEFECTO
 

@@ -114,6 +114,17 @@ def salud():
 
 if __name__ == '__main__':
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    host = os.environ.get('REGISTRY_HOST', '0.0.0.0')   # '::' en Railway (red privada IPv6/IPv4)
+    puerto = int(os.environ.get('REGISTRY_PORT') or os.environ.get('PORT') or 8443)
     cert = os.environ.get('CERT_PATH', os.path.join(raiz, 'certs', 'registry.pem'))
     clave = os.environ.get('KEY_PATH', os.path.join(raiz, 'certs', 'registry.key'))
-    app.run(host='0.0.0.0', port=8443, ssl_context=(cert, clave))
+
+    # En Railway el HTTPS lo pone su proxy (certificado público): REGISTRY_TLS=0 y HTTP plano dentro.
+    # En local / Docker Compose se mantiene el HTTPS propio con certs/.
+    if os.environ.get('REGISTRY_TLS', '1') == '0':
+        app.run(host=host, port=puerto)
+    else:
+        if not (os.path.exists(cert) and os.path.exists(clave)):
+            sys.exit(f"[REGISTRY] Falta el certificado TLS ({cert} / {clave}). "
+                     f"Usa REGISTRY_TLS=0 si el TLS lo termina un proxy.")
+        app.run(host=host, port=puerto, ssl_context=(cert, clave))

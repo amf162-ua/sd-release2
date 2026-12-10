@@ -174,7 +174,7 @@ class Monitor:
                     self.esperar_reautenticar = False
                     print("Reautenticando en CENTRAL...")
                 else:
-                    print("No hace falta: CENTRAL no ha revocado las clases")
+                    print("No hace falta: CENTRAL no ha revocado las claves")
             elif opcion:
                 print("Opción no válida")
 

@@ -158,6 +158,8 @@ def iniciar_api(central, puerto: int):
                 return self._json(200, {
                     "puerto_sockets": central.puerto_sockets,
                     "kafka": central.servidor_kafka,
+                    "error_clima": central.error_clima,
+                    "mensajes_clima": list(central.mensajes_clima),
                     "logs": list(central.registro)[-80:],
                 })
 
@@ -191,8 +193,11 @@ def iniciar_api(central, puerto: int):
                 if partes == ["irrigations"]:
                     ws_id = datos["ws_id"].strip()
                     duracion = int(datos.get("duracion", 10))
-                    mensaje = central.orden_central("REGAR", ws_id, duracion)
-                    auditoria.registrar("API_CENTRAL", ip, "RIEGO_INICIADO", mensaje, ws_id=ws_id)
+                    if duracion <= 0:
+                        return self._json(400, {"ok": False, "mensaje": "La duración debe ser positiva"})
+                    if ws_id != "*" and ws_id not in central.estaciones:
+                        return self._json(404, {"ok": False, "mensaje": f"La estación {ws_id} no existe"})
+                    mensaje = central.orden_central("REGAR", ws_id, duracion, ip_origen=ip)
                     return self._json(201, {"ok": True, "mensaje": mensaje})
 
                 self._json(404, {"ok": False, "mensaje": "Recurso no encontrado"})
@@ -212,32 +217,53 @@ def iniciar_api(central, puerto: int):
                     ws_id = partes[1]
                     accion = datos.get("accion", "").upper()
                     if accion in ("BLOQUEAR", "ACTIVAR"):
-                        mensaje = central.orden_central(accion, ws_id)
-                        auditoria.registrar("API_CENTRAL", ip, "ESTADO_WS", mensaje, ws_id=ws_id)
+                        if ws_id != "*" and ws_id not in central.estaciones:
+                            return self._json(404, {"ok": False, "mensaje": f"La estación {ws_id} no existe"})
+                        mensaje = central.orden_central(accion, ws_id, ip_origen=ip)
+                        tipo_audit = "BLOQUEO" if accion == "BLOQUEAR" else "ESTADO_WS"
+                        auditoria.registrar("API_CENTRAL", ip, tipo_audit, mensaje, ws_id=ws_id)
                         return self._json(200, {"ok": True, "mensaje": mensaje})
                     if accion == "RESET_CLAVES":
                         if hasattr(central, "revocar_claves"):
                             ok, mensaje = central.revocar_claves(ws_id, ip)
                             return self._json(200 if ok else 404, {"ok": ok, "mensaje": mensaje})
-                        mensaje = central.orden_central("BLOQUEAR", ws_id)
+                        mensaje = central.orden_central("BLOQUEAR", ws_id, ip_origen=ip)
                         auditoria.registrar("API_CENTRAL", ip, "CLAVES_RESET",
                                             f"Claves revocadas en {ws_id}", ws_id=ws_id)
                         return self._json(200, {"ok": True, "mensaje": mensaje})
                     return self._json(400, {"ok": False, "mensaje": "Acción debe ser BLOQUEAR, ACTIVAR o RESET_CLAVES"})
 
+                # PUT /weather -> WM_W informa disponibilidad/error de OpenWeather
+                if partes == ["weather"]:
+                    disponible = bool(datos.get("disponible", True))
+                    ok, mensaje = central.reportar_estado_clima(
+                        disponible,
+                        error=datos.get("error"),
+                        ip_origen=ip,
+                    )
+                    return self._json(200, {"ok": ok, "mensaje": mensaje})
+
                 # PUT /weather/{ws_id} -> WM_W actualiza clima / activa alerta
                 if len(partes) == 2 and partes[0] == "weather":
                     ws_id = partes[1]
                     motivo = datos.get("motivo", "").upper()
-                    if motivo not in ("LLUVIA", "HELADA"):
-                        return self._json(400, {"ok": False, "mensaje": "Motivo debe ser LLUVIA o HELADA"})
-                    ok, mensaje = central.registrar_alerta_clima(
-                        ws_id,
-                        motivo,
-                        temperatura=datos.get("temperatura"),
-                        ciudad=datos.get("ciudad"),
-                        ip_origen=ip,
-                    )
+                    if motivo not in ("LLUVIA", "HELADA", "OK"):
+                        return self._json(400, {"ok": False, "mensaje": "Motivo debe ser LLUVIA, HELADA u OK"})
+                    if motivo == "OK":
+                        ok, mensaje = central.actualizar_clima_normal(
+                            ws_id,
+                            temperatura=datos.get("temperatura"),
+                            ciudad=datos.get("ciudad"),
+                            ip_origen=ip,
+                        )
+                    else:
+                        ok, mensaje = central.registrar_alerta_clima(
+                            ws_id,
+                            motivo,
+                            temperatura=datos.get("temperatura"),
+                            ciudad=datos.get("ciudad"),
+                            ip_origen=ip,
+                        )
                     return self._json(200 if ok else 404, {"ok": ok, "mensaje": mensaje})
 
                 self._json(404, {"ok": False, "mensaje": "Recurso no encontrado"})
@@ -253,7 +279,16 @@ def iniciar_api(central, puerto: int):
             # DELETE /weather/{ws_id} -> WM_W cancela alerta climática
             if len(partes) == 2 and partes[0] == "weather":
                 ws_id = partes[1]
-                ok, mensaje = central.cancelar_alerta_clima(ws_id, ip_origen=ip)
+                try:
+                    datos = self._leer_body()
+                except (ValueError, json.JSONDecodeError):
+                    datos = {}
+                ok, mensaje = central.cancelar_alerta_clima(
+                    ws_id,
+                    temperatura=datos.get("temperatura"),
+                    ciudad=datos.get("ciudad"),
+                    ip_origen=ip,
+                )
                 return self._json(200 if ok else 404, {"ok": ok, "mensaje": mensaje})
 
             self._json(404, {"ok": False, "mensaje": "Recurso no encontrado"})

@@ -199,3 +199,15 @@ def test_la_auditoria_no_guarda_el_token(tmp_path, monkeypatch):
     token = _registrar(cliente, "WS_01").get_json()["token"]
 
     assert token not in ruta.read_text(encoding="utf-8")
+
+
+def test_reregistrar_estacion_dada_de_baja_devuelve_201(tmp_path):
+    cliente = _cliente(tmp_path)
+    token1 = _registrar(cliente, "WS_01").get_json()["token"]
+    assert cliente.delete('/ws/WS_01', headers={'X-Token': token1}).status_code == 200
+
+    r = _registrar(cliente, "WS_01", ubicacion="Nueva plaza")
+    assert r.status_code == 201
+    token2 = r.get_json()["token"]
+    assert token2 != token1
+    assert cliente.get('/ws/WS_01').get_json()["activa"] == 1
