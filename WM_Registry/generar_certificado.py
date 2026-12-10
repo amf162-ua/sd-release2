@@ -11,8 +11,12 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CARPETA = os.path.join(RAIZ, 'certs')
 
 
-def main():
-    os.makedirs(CARPETA, exist_ok=True)
+def generar(ruta_pem, ruta_key):
+    """Crea el par del servidor: clave privada en ruta_key (permisos 600) y certificado
+    autofirmado en ruta_pem. Lo usan este script y el arranque del Registry en la nube."""
+    for carpeta in {os.path.dirname(ruta_pem), os.path.dirname(ruta_key)}:
+        if carpeta:
+            os.makedirs(carpeta, exist_ok=True)
 
     # 1. La pareja de claves: la privada irá al .key y la pública dentro del certificado
     clave = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -39,7 +43,6 @@ def main():
             .sign(clave, hashes.SHA256()))
 
     # 3. Guardar: clave privada (secreta) y certificado (público)
-    ruta_key = os.path.join(CARPETA, 'registry.key')
     with open(ruta_key, 'wb') as f:
         f.write(clave.private_bytes(
             serialization.Encoding.PEM,
@@ -47,10 +50,14 @@ def main():
             serialization.NoEncryption()))
     os.chmod(ruta_key, 0o600)    # solo lectura/escritura para el dueño (en Windows no tiene efecto)
 
-    ruta_pem = os.path.join(CARPETA, 'registry.pem')
     with open(ruta_pem, 'wb') as f:
         f.write(cert.public_bytes(serialization.Encoding.PEM))
 
+
+def main():
+    ruta_pem = os.path.join(CARPETA, 'registry.pem')
+    ruta_key = os.path.join(CARPETA, 'registry.key')
+    generar(ruta_pem, ruta_key)
     print(f'Certificado (público): {ruta_pem}')
     print(f'Clave privada:         {ruta_key}')
     print('ATENCIÓN: registry.key NO se sube a Git ni se copia dentro de ninguna imagen Docker.')

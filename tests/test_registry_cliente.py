@@ -45,3 +45,11 @@ def test_certificado_no_fijado_se_rechaza(servidor, tmp_path, cert_servidor):
         registry_cliente.registrar(url, ca_falsa, "WS_01", "Parque X", pem)
 
     assert exc.value.estado is None
+
+
+def test_una_url_http_se_rechaza_sin_conectar(servidor):
+    _, ca = servidor
+    _, pem = certificados.generar("WS_01", "Parque X")
+
+    with pytest.raises(registry_cliente.ErrorRegistry, match="https"):
+        registry_cliente.registrar("http://127.0.0.1:8443", ca, "WS_01", "Parque X", pem)

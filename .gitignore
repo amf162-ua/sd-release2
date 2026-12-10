@@ -29,6 +29,8 @@ WM_WS/datos/
 
 # Clave privada del Registry: nunca a Git ni dentro de una imagen
 certs/*.key
+# Certificado del Registry: cada despliegue genera el suyo (en Railway sale en el log de core)
+certs/*.pem
 
 # Identidad de las estaciones (clave privada RSA y token del Registry)
 identidad/

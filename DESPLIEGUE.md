@@ -21,7 +21,9 @@ Todo corre en Docker. Para entender cómo funciona cada módulo, consulta [GUIA.
    - Dispone de un **dominio público HTTPS** (`https://<tu-dominio-core>.up.railway.app`) que apunta a `API_Central`.
    - Configura los TCP Proxies de `core`:
      - Sockets de `WM_Central` (`:5000`) → `<PROXY_CENTRAL_HOST>:<PROXY_CENTRAL_PORT>`.
-     - Registry (`:8443`) → `<PROXY_REGISTRY_HOST>:<PROXY_REGISTRY_PORT>`.
+     - Registry (`:8443`) → `<PROXY_REGISTRY_HOST>:<PROXY_REGISTRY_PORT>`. El TCP Proxy **no cifra**: reenvía los bytes tal cual, así que el HTTPS lo hace el propio Registry, de extremo a extremo con el Monitor.
+   - **Certificado del Registry:** la primera vez que arranca `core`, el Registry genera su par en el volumen (`/data/certs/registry.key` y `registry.pem`) y **muestra el certificado en el log** (*Certificado del servidor…*). La clave privada no sale nunca del volumen. Copia ese bloque (de `-----BEGIN CERTIFICATE-----` a `-----END CERTIFICATE-----`, ambas incluidas) para el paso 2.2. Mientras no se borre el volumen, el certificado no cambia.
+   - **No** definas `REGISTRY_TLS=0` en las variables de Railway: el Registry ya no lo admite, siempre sirve HTTPS.
    - Configura las variables necesarias, incluida `API_KEY` (la misma en `core`, `front` y el `.env` de laboratorio) y la configuración de BD/servicios.
 
 3. **Servicio `front`:** desplegado desde la raíz del repositorio con `RAILWAY_DOCKERFILE_PATH=WM_Front/Dockerfile`.
@@ -63,7 +65,7 @@ API_CENTRAL_URL=https://<tu-dominio-core>.up.railway.app
 # Registry (TCP Proxy :8443 en Railway)
 REGISTRY_HOST=<PROXY_REGISTRY_HOST>
 REGISTRY_PORT=<PROXY_REGISTRY_PORT>
-REGISTRY_URL=http://<PROXY_REGISTRY_HOST>:<PROXY_REGISTRY_PORT>
+REGISTRY_URL=https://<PROXY_REGISTRY_HOST>:<PROXY_REGISTRY_PORT>
 CA_REGISTRY=/app/certs/registry.pem
 
 # Claves
@@ -71,7 +73,11 @@ API_KEY=<clave-compartida>
 OPENWEATHER_KEY=<vuestra-api-key-openweather>
 ```
 
-Si el Registry en Railway termina TLS directamente en lugar de ir tras un proxy sin TLS, utiliza `https://` en `REGISTRY_URL` y mantén `certs/registry.pem` sincronizado.
+Escribe los hosts tal cual (`shuttle.proxy.rlwy.net`), sin `http://` ni corchetes. `REGISTRY_URL` **tiene que empezar por `https://`**: el Monitor rechaza cualquier otra cosa, porque con `http://` el token viajaría en claro.
+
+### 2.1 bis. Certificado del Registry
+
+Crea `sd-release2/certs/registry.pem` y pega dentro el certificado que mostró el log de `core` (paso 1.1). Es el certificado que el Monitor **fija**: si no coincide con el del Registry, el registro falla con *Registry no disponible*, que es justo la protección contra un Registry falso. Este fichero ya no está en Git: cada despliegue tiene el suyo.
 
 ### 2.2. Construir y arrancar
 
@@ -193,7 +199,7 @@ Requiere que `compose.ws.yml` esté levantado (crea la red `wm-ws_default` y la 
 
 ```powershell
 docker run -dit --name ws3-monitor --network wm-ws_default `
-  -e REGISTRY_URL="http://<PROXY_REGISTRY_HOST>:<PROXY_REGISTRY_PORT>" `
+  -e REGISTRY_URL="https://<PROXY_REGISTRY_HOST>:<PROXY_REGISTRY_PORT>" `
   -e CA_REGISTRY="/app/certs/registry.pem" `
   -v "${PWD}/../../certs/registry.pem:/app/certs/registry.pem:ro" `
   wm-ws python -u WM_WS/WM_WS_M.py 6000 <PROXY_CENTRAL_HOST> <PROXY_CENTRAL_PORT> WS_03 Plaza de los Luceros
@@ -231,6 +237,8 @@ docker rm -f ws3-monitor ws3-engine fo3
 | Los botones del panel muestran `API Key inválida` | `API_KEY` es distinta entre core, front y `deploy/lab/.env`. |
 | Monitor: Registry respondió `401` | Token antiguo de otra BD en `/app/identidad`: limpia `/app/identidad/*` y registra con la opción `1`. |
 | Monitor: CENTRAL rechazó la autenticación: `WS_NO_REGISTRADA` | La estación no está registrada en la BD actual de core: utiliza la opción `1` del menú del Monitor. |
+| Monitor: *Registry no disponible* | `certs/registry.pem` no es el que muestra el log de `core`, o `REGISTRY_URL` mal escrita. Volver a copiar el certificado (paso 2.1 bis) |
+| Monitor: *La URL del Registry debe ser https://* | `REGISTRY_URL` empieza por `http://`: cambiarla a `https://` |
 | Las estaciones no conectan con Central o Kafka | Verifica los TCP Proxies en `deploy/lab/.env` y ejecuta de nuevo `docker compose … up -d`. |
 
 ## 8. Apagar el laboratorio

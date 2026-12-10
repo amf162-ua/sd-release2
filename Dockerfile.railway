@@ -1,6 +1,9 @@
 # Servicio "core" de Railway: WM_Registry + WM_Central + API_Central en un solo contenedor,
 # porque comparten la BD SQLite y Railway no permite compartir volúmenes entre servicios.
 # El volumen /data se crea desde Railway (no se usa la instrucción VOLUME).
+#
+# El Registry sirve HTTPS propio (se publica con un TCP Proxy, que no cifra): la primera vez
+# genera su par en /data/certs y muestra el certificado en el log. La clave no sale del volumen.
 FROM python:3.12-slim
 WORKDIR /app
 ENV TZ=CET-1CEST,M3.5.0,M10.5.0/3 PYTHONUNBUFFERED=1
@@ -10,7 +13,9 @@ COPY common/ common/
 COPY WM_Registry/ WM_Registry/
 COPY WM_Central/ WM_Central/
 ENV DB_PATH=/data/water_management.db \
-    REGISTRY_TLS=0 REGISTRY_HOST=:: REGISTRY_PORT=8443 \
+    REGISTRY_HOST=:: REGISTRY_PORT=8443 REGISTRY_AUTOCERT=1 \
+    CERT_PATH=/data/certs/registry.pem KEY_PATH=/data/certs/registry.key \
     PUERTO_SOCKETS=5000
 EXPOSE 8080 8443 5000
-CMD ["sh", "-c", "python -u WM_Registry/registry.py & exec python -u WM_Central/WM_Central.py"]
+# Si cualquiera de los dos procesos muere, wait -n termina, el contenedor se para y Railway lo reinicia
+CMD ["bash", "-c", "python -u WM_Registry/registry.py & python -u WM_Central/WM_Central.py & wait -n; exit $?"]

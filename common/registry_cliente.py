@@ -23,6 +23,9 @@ def _contexto(ca):
 
 
 def _peticion(metodo, url, ca, datos=None, token=None):
+    # Nunca en claro: con http:// urllib ignoraría el certificado fijado y el token viajaría legible
+    if not url.lower().startswith('https://'):
+        raise ErrorRegistry(f"La URL del Registry debe ser https:// (recibido: {url})")
     cuerpo = json.dumps(datos).encode() if datos is not None else None
     cabeceras = {'Content-Type': 'application/json'}
     if token:

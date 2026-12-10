@@ -21,7 +21,6 @@ services:
     stdin_open: true
     tty: true
     environment:
-      environment:
       API_CENTRAL_URL: ${API_CENTRAL_URL}
     volumes:
       - ../../WM_W/ciudades.txt:/app/WM_W/ciudades.txt
