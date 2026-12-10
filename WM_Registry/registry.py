@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from flask import Flask, jsonify, request
 
-from common import auditoria, certificados, credenciales
+from common import auditoria, certificados, credenciales, red
 
 app = Flask(__name__)
 app.config['DB_PATH'] = os.environ.get('DB_PATH', 'data/water_management.db')
@@ -18,7 +18,9 @@ def bd():
     return credenciales.abrir(app.config['DB_PATH'])
 
 def auditar(accion, descripcion, ws_id):
-    auditoria.registrar("WM_Registry", request.remote_addr, accion, descripcion, ws_id=ws_id)
+    # Tras el proxy de Railway, remote_addr es la del proxy: vale la que declara la estación
+    ip = red.ip_valida(request.headers.get('X-IP-Origen'), request.remote_addr)
+    auditoria.registrar("WM_Registry", ip, accion, descripcion, ws_id=ws_id)
 
 
 @app.post('/ws')

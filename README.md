@@ -122,7 +122,7 @@ empieza con `ENQ`/`ACK` y termina con `EOT`.
 
 | Origen → destino | Petición | Respuesta |
 |---|---|---|
-| Monitor → CENTRAL | `AUTH#<ws_id>` | `RETO#<nonce>` o `KO#WS_NO_REGISTRADA` |
+| Monitor → CENTRAL | `AUTH#<ws_id>[#<ip>]` | `RETO#<nonce>` o `KO#WS_NO_REGISTRADA` |
 | Monitor → CENTRAL | `PRUEBA#<ws_id>#<hmac>#<OK\|KO>` | `OK#<ws_id>#<clave cifrada>`, `KO#CREDENCIAL_INVALIDA`, `KO#TOKEN_CADUCADO` o `KO#ID_YA_CONECTADO` |
 | Monitor → CENTRAL | `ESTADO#<ws_id>#<Fernet({"salud"})>` (al cambiar y cada 2 s) | `OK#<Fernet({"resultado":"OK"})>`, `KO#REAUTENTICAR` o `KO#MENSAJE_NO_VALIDO` |
 | Engine → Monitor | `HOLA` | `ID#<ws_id>[#<clave_sesion>]` |

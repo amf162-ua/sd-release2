@@ -4,9 +4,10 @@ import json
 import ssl
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
-from common import certificados
+from common import certificados, red
 
 TIMEOUT = 5
 
@@ -31,6 +32,8 @@ def _peticion(metodo, url, ca, datos=None, token=None):
         raise ErrorRegistry(f"La URL del Registry debe ser https:// (recibido: {url})")
     cuerpo = json.dumps(datos).encode() if datos is not None else None
     cabeceras = {'Content-Type': 'application/json'}
+    destino = urllib.parse.urlsplit(url)
+    cabeceras['X-IP-Origen'] = red.mi_ip(destino.hostname, destino.port or 443)   # para la auditoría
     if token:
         cabeceras['X-Token'] = token
     req = urllib.request.Request(url, data=cuerpo, headers=cabeceras, method=metodo)

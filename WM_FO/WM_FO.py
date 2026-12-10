@@ -19,6 +19,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from common import kafka_utils as K   # noqa: E402
+from common import red                # noqa: E402
 
 TIMEOUT_AUTORIZACION = 15   # s esperando a que CENTRAL autorice o deniegue
 MARGEN_FIN = 15             # s extra sobre la duración esperando el resumen final
@@ -39,20 +40,9 @@ def log(texto):
 
 
 def _mi_ip(servidor_kafka):
-    """Obtiene la IP local usada para alcanzar el broker (o FO_IP si se define)."""
-    ip_env = os.getenv("FO_IP", "").strip()
-    if ip_env:
-        return ip_env
+    """IP con la que el operario aparece en la auditoría."""
     host, _, puerto = servidor_kafka.partition(":")
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect((host, int(puerto or 9092)))
-            return s.getsockname()[0]
-    except OSError:
-        try:
-            return socket.gethostbyname(socket.gethostname())
-        except OSError:
-            return "127.0.0.1"
+    return red.mi_ip(host, puerto or 9092)
 
 
 class Operario:

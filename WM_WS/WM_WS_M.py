@@ -26,7 +26,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from common import estados as E                                         # noqa: E402
-from common import auth, identidad                                      # noqa: E402
+from common import auth, identidad, red                                 # noqa: E402
 from common.protocolo import CanalTramas, ErrorProtocolo, construir, separar  # noqa: E402
 from WM_WS import registro_ws                                           # noqa: E402
 
@@ -83,7 +83,8 @@ class Monitor:
                 canal.saludar()
 
                 try:
-                    self.clave_sesion = auth.autenticar_monitor(canal, self.ws_id, ident.token, self.salud)
+                    self.clave_sesion = auth.autenticar_monitor(canal, self.ws_id, ident.token, self.salud,
+                                                                ip=red.mi_ip(*self.central))
                 except auth.ErrorAuth as e:
                     log(f"[MONITOR {self.ws_id}] CENTRAL rechazó la autenticación: {e}")
                     if str(e) == 'TOKEN_CADUCADO':

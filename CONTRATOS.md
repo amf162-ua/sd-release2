@@ -60,7 +60,7 @@ Central crea la `Estacion` en memoria la primera vez que una WS registrada se au
 
 El token no viaja nunca en claro: reto-respuesta con HMAC.
 
-1. Monitor → Central: `AUTH#<ws_id>`
+1. Monitor → Central: `AUTH#<ws_id>[#<ip>]`
 2. Central → Monitor: `RETO#<nonce aleatorio>` (o `KO#WS_NO_REGISTRADA`)
 3. Monitor → Central: `PRUEBA#<ws_id>#<hex(HMAC-SHA256(clave_auth, nonce))>#<salud>`
 4. Central → Monitor: `OK#<ws_id>#<clave_sesion cifrada con derivar_clave(clave_auth)>` o `KO#CREDENCIAL_INVALIDA` / `KO#TOKEN_CADUCADO` / `KO#ID_YA_CONECTADO`
@@ -107,7 +107,7 @@ Banderas independientes: `bloqueada` (orden manual) y `alerta_clima` (WM_W). Al 
 ```
 
 Acciones: `AUTH_OK`, `AUTH_KO`, `REGISTRO`, `TOKEN_RENOVADO`, `BAJA`, `CLAVES_RESET`, `FUGA`, `FUGA_RESUELTA`, `ESTADO_WS`, `BLOQUEO`, `RIEGO_INICIADO`, `RIEGO_FINALIZADO`, `ALERTA_CLIMA`, `ALERTA_CANCELADA`, `ERROR`.
-La IP de una WS sale del socket (`addr`). Los FO añaden su IP al campo `ip` de la solicitud en Kafka (la declaran ellos).
+La IP la declara cada PC con `IP_PC` (en su `.env`), porque CENTRAL solo ve la del proxy de Railway: la WS en `AUTH#<ws_id>#<ip>` y en la cabecera `X-IP-Origen` del Registry, y el FO en el campo `ip` de su solicitud en Kafka. Es informativa, nunca interviene en la autenticación. Si falta o no es una IP, se usa la de la conexión.
 
 ## 6. Puertos y variables
 
