@@ -320,3 +320,16 @@ def test_reset_queda_en_auditoria(central):
     ultimo = auditoria.leer_ultimos(1)[0]
     assert ultimo["accion"] == "CLAVES_RESET"
     assert ultimo["ip"] == "10.0.0.5"
+
+def test_la_baja_en_el_registry_se_refleja_en_central(central):
+    token = _registrar(central)
+    auth.autenticar_monitor(_conectar(central), "WS_77", token, "OK")
+    ws = central.estaciones["WS_77"]
+    assert ws.registrada
+
+    conn = credenciales.abrir(central.bd.ruta)
+    credenciales.dar_de_baja(conn, "WS_77")
+    conn.close()
+    central._sincronizar_registro()
+
+    assert ws.a_dict()["registrada"] is False
