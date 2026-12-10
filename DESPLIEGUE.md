@@ -72,6 +72,9 @@ CA_REGISTRY=/app/certs/registry.pem
 # Claves
 API_KEY=<clave-compartida>
 OPENWEATHER_KEY=<vuestra-api-key-openweather>
+
+# IP de ESTE PC en la red (ipconfig): es la que sale en la auditoría
+IP_PC=<ip-de-este-pc>
 ```
 
 Escribe los hosts tal cual (`shuttle.proxy.rlwy.net`), sin `http://` ni corchetes. `REGISTRY_URL` **tiene que empezar por `https://`**: el Monitor rechaza cualquier otra cosa, porque con `http://` el token viajaría en claro.
@@ -203,6 +206,7 @@ La estación nueva se lanza en el **PC LAB 2** y requiere que `compose.ws.yml` e
 docker run -dit --name ws3-monitor --network wm-ws_default `
   -e REGISTRY_URL="https://<PROXY_REGISTRY_HOST>:<PROXY_REGISTRY_PORT>" `
   -e CA_REGISTRY="/app/certs/registry.pem" `
+  -e IP_PC="<ip-de-este-pc>" `
   -v "${PWD}/../../certs/registry.pem:/app/certs/registry.pem:ro" `
   wm-ws python -u WM_WS/WM_WS_M.py 6000 <PROXY_CENTRAL_HOST> <PROXY_CENTRAL_PORT> WS_03 Plaza de los Luceros
 
@@ -217,10 +221,10 @@ Pulsa Enter y elige `1` para registrar la estación.
 ### 6.2. Nuevo operario (OP_03 o inexistente OP_99)
 
 ```powershell
-docker run -it --name fo3 `
+docker run -it --name fo3 -e IP_PC="<ip-de-este-pc>" `
   wm-fo python -u WM_FO/WM_FO.py <PROXY_KAFKA_HOST> <PROXY_KAFKA_PORT> OP_03
 
-docker run --rm -it `
+docker run --rm -it -e IP_PC="<ip-de-este-pc>" `
   wm-fo python -u WM_FO/WM_FO.py <PROXY_KAFKA_HOST> <PROXY_KAFKA_PORT> OP_99
 ```
 

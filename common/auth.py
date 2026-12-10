@@ -33,9 +33,11 @@ def prueba_valida(clave, reto, prueba):
     return hmac.compare_digest(calcular_prueba(clave, reto), prueba)
 
 
-def autenticar_monitor(canal, ws_id, token, salud):
-    """Lado del Monitor: pasos 1-4 del contrato. Devuelve la clave de sesión o lanza ErrorAuth."""
-    respuesta = separar(canal.peticion(construir('AUTH', ws_id)))
+def autenticar_monitor(canal, ws_id, token, salud, ip=None):
+    """Lado del Monitor: pasos 1-4 del contrato. Devuelve la clave de sesión o lanza ErrorAuth.
+    La IP es opcional y solo sirve para la auditoría de Central."""
+    peticion = construir('AUTH', ws_id, ip) if ip else construir('AUTH', ws_id)
+    respuesta = separar(canal.peticion(peticion))
     if respuesta[0] != 'RETO' or len(respuesta) < 2:
         raise ErrorAuth(respuesta[1] if len(respuesta) > 1 else respuesta[0])
     clave = clave_auth(token)

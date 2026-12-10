@@ -20,7 +20,7 @@ from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import auditoria                                        # noqa: E402
-from common import auth, credenciales, cripto                      # noqa: E402
+from common import auth, credenciales, cripto, red                 # noqa: E402
 from common import estados as E                                     # noqa: E402
 from common import kafka_utils as K                                 # noqa: E402
 from common.protocolo import CanalTramas, ErrorProtocolo, STX, EOT, construir, separar  # noqa: E402
@@ -283,7 +283,7 @@ class Central:
         """Cierra el riego en curso de la WS y lo registra."""
         riego, ws.riego = ws.riego, None
         self._registrar_riego(ws.id, riego['order_id'], riego['operator_id'], motivo,
-                              segundos, volumen, ip_origen=riego.get('ip') or ws.ip)
+                              segundos, volumen, ip_origen=ws.ip)
         if ws.bloqueada or ws.alerta_clima:
             self.ordenar(ws.id, 'BLOQUEAR')
 
@@ -441,6 +441,10 @@ class Central:
                     continue
                 campos = separar(canal.recibir(byte))
                 if campos[0] == 'AUTH':
+                    if len(campos) > 2 and ws is None:
+                        # Tras el proxy de Railway, addr es la del proxy: se audita la que
+                        # declara la estación (solo informativa, no interviene en el AUTH)
+                        addr = (red.ip_valida(campos[2], addr[0]), addr[1])
                     respuesta, pendiente = self._iniciar_auth(campos, addr, ws)
                 elif campos[0] == 'PRUEBA':
                     respuesta, ws = self._verificar_prueba(campos, addr, pendiente, ws)
