@@ -112,19 +112,33 @@ def baja(ws_id):
 def salud():
     return jsonify({'ok': True})
 
+def preparar_certificado(cert, clave, autogenerar):
+    """Comprueba que existe el par TLS del servidor. Si falta y autogenerar es True (nube),
+    lo crea: la clave privada nace en el servidor y no sale de él. Devuelve el certificado
+    (público) para mostrarlo en el log, que es de donde lo copian los PCs de las estaciones."""
+    if not (os.path.exists(cert) and os.path.exists(clave)):
+        if not autogenerar:
+            sys.exit(f"[REGISTRY] Falta el certificado TLS ({cert} / {clave}). "
+                     f"Genéralo con: python WM_Registry/generar_certificado.py")
+        from WM_Registry import generar_certificado
+        generar_certificado.generar(cert, clave)
+        print(f"[REGISTRY] Par TLS nuevo generado en {os.path.dirname(cert)}", flush=True)
+    with open(cert, encoding='utf-8') as f:
+        return f.read()
+
+
 if __name__ == '__main__':
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    host = os.environ.get('REGISTRY_HOST', '0.0.0.0')   # '::' en Railway (red privada IPv6/IPv4)
+    host = os.environ.get('REGISTRY_HOST', '0.0.0.0')   # '::' en Railway (red IPv6/IPv4)
     puerto = int(os.environ.get('REGISTRY_PORT') or os.environ.get('PORT') or 8443)
     cert = os.environ.get('CERT_PATH', os.path.join(raiz, 'certs', 'registry.pem'))
     clave = os.environ.get('KEY_PATH', os.path.join(raiz, 'certs', 'registry.key'))
 
-    # En Railway el HTTPS lo pone su proxy (certificado público): REGISTRY_TLS=0 y HTTP plano dentro.
-    # En local / Docker Compose se mantiene el HTTPS propio con certs/.
-    if os.environ.get('REGISTRY_TLS', '1') == '0':
-        app.run(host=host, port=puerto)
-    else:
-        if not (os.path.exists(cert) and os.path.exists(clave)):
-            sys.exit(f"[REGISTRY] Falta el certificado TLS ({cert} / {clave}). "
-                     f"Usa REGISTRY_TLS=0 si el TLS lo termina un proxy.")
-        app.run(host=host, port=puerto, ssl_context=(cert, clave))
+    # El HTTPS lo hace SIEMPRE el propio Registry. En Railway se publica con un TCP Proxy, que
+    # reenvía los bytes sin cifrar ni descifrar nada: el TLS va de extremo a extremo entre el
+    # Monitor y el Registry, y el Monitor fija este certificado.
+    pem = preparar_certificado(cert, clave, os.environ.get('REGISTRY_AUTOCERT') == '1')
+    print("[REGISTRY] Certificado del servidor (cópialo en certs/registry.pem de los PCs de las WS):",
+          flush=True)
+    print(pem, flush=True)
+    app.run(host=host, port=puerto, ssl_context=(cert, clave))

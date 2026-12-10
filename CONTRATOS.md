@@ -34,7 +34,7 @@ Fernet (AES-128-CBC + HMAC-SHA256 + marca de tiempo). Se justifica en la memoria
 
 > **Convención (23/11, indicada por el profesor):** una ruta por entidad, sin prefijo `/api/v1`. El Registry usa `/ws` y `/system` igual que la API de Central (son servidores distintos, puertos 8443 y 8080).
 
-Certificado del servidor: autofirmado, lo genera el Registry. El Monitor lo verifica **fijándolo** (`ca_registry.pem` en su imagen), con `verify_mode=CERT_REQUIRED` y sin comprobar el nombre del host, porque la IP de AWS cambia en cada sesión.
+Certificado del servidor: autofirmado, lo genera el Registry (en Railway, al arrancar por primera vez, en el volumen `/data/certs`, y lo muestra en el log). El Monitor lo verifica **fijándolo** (`certs/registry.pem`, montado en su contenedor), con `verify_mode=CERT_REQUIRED` y sin comprobar el nombre del host. El HTTPS es siempre del propio Registry: en Railway se publica con un TCP Proxy, que no cifra, así que el TLS va de extremo a extremo. El cliente rechaza cualquier URL que no sea `https://`. El `.pem` no está en Git: cada despliegue tiene el suyo.
 
 Certificado de la WS: el Monitor genera un par RSA y un certificado autofirmado (`CN=<ws_id>`, `O=<ubicación>`). La clave privada nunca sale de la estación.
 
