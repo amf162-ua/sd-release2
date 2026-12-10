@@ -99,14 +99,14 @@ sd-release2/
 | WS_M → Registry | HTTPS (REST) | TLS de extremo a extremo con certificado **fijado** | Alta y baja de la WS; recibe su token |
 | WS_M ↔ CENTRAL | Sockets | Reto-respuesta HMAC; después todo cifrado con la clave de sesión | Autenticación y estado de salud (latido cada 2 s) |
 | WS_E ↔ WS_M | Sockets (local) | — | ID del Engine, su clave de sesión y su salud cada segundo |
-| WS_E ↔ CENTRAL | Kafka | Sobre cifrado `{"ws_id", "cifrado"}` | Órdenes, eventos de riego y telemetría |
+| WS_E ↔ CENTRAL | Kafka | Sobre cifrado `{"ws_id", "cifrado"}` | Órdenes, solicitudes de riego manual, eventos de riego y telemetría |
 | FO ↔ CENTRAL | Kafka | En claro (no lo exige el enunciado) | Solicitudes y notificaciones |
 | WM_W → API_Central | HTTPS (REST) | Cabecera `X-API-Key` | Alertas de clima y su cancelación |
 | Front → API_Central | HTTP por la red privada de Railway | El Front añade la `X-API-Key`; el navegador nunca la ve | Panel de monitorización |
 
 ### Seguridad
 
-- **Registro:** el Monitor genera su par RSA y un certificado autofirmado (`CN=<ws_id>`); la clave privada no sale de la estación. El Registry devuelve un **token** que solo se entrega una vez y guarda solo su **SHA-256**.
+- **Registro:** el Monitor genera su par RSA y un certificado autofirmado (`CN=<ws_id>`); la clave privada no sale de la estación. El Registry devuelve un **token** que solo se entrega una vez y guarda solo su **SHA-256**. El token **caduca** a los `TOKEN_VIDA_MIN` minutos (7 días por defecto) y se renueva desde el Monitor firmando con la clave privada de la estación.
 - **Autenticación (sockets):** `AUTH#<ws_id>` → `RETO#<nonce>` → `PRUEBA#<ws_id>#<HMAC(SHA-256(token), nonce)>#<salud>` → `OK#<ws_id>#<clave_sesion cifrada>`. El token nunca viaja.
 - **Cifrado:** clave **Fernet** única por WS y por sesión. Cifra el `ESTADO` de los sockets (y su respuesta) y el sobre de Kafka. Un mensaje en claro o con otra clave se descarta y queda en auditoría.
 - **Reset de claves:** desde el panel; la WS queda sin clave (y su Engine también, con `CLAVE#` vacío) hasta que el operador elige **Reautenticar** en el Monitor.
@@ -123,7 +123,7 @@ empieza con `ENQ`/`ACK` y termina con `EOT`.
 | Origen → destino | Petición | Respuesta |
 |---|---|---|
 | Monitor → CENTRAL | `AUTH#<ws_id>` | `RETO#<nonce>` o `KO#WS_NO_REGISTRADA` |
-| Monitor → CENTRAL | `PRUEBA#<ws_id>#<hmac>#<OK\|KO>` | `OK#<ws_id>#<clave cifrada>`, `KO#CREDENCIAL_INVALIDA` o `KO#ID_YA_CONECTADO` |
+| Monitor → CENTRAL | `PRUEBA#<ws_id>#<hmac>#<OK\|KO>` | `OK#<ws_id>#<clave cifrada>`, `KO#CREDENCIAL_INVALIDA`, `KO#TOKEN_CADUCADO` o `KO#ID_YA_CONECTADO` |
 | Monitor → CENTRAL | `ESTADO#<ws_id>#<Fernet({"salud"})>` (al cambiar y cada 2 s) | `OK#<Fernet({"resultado":"OK"})>`, `KO#REAUTENTICAR` o `KO#MENSAJE_NO_VALIDO` |
 | Engine → Monitor | `HOLA` | `ID#<ws_id>[#<clave_sesion>]` |
 | Monitor → Engine | `CLAVE#<clave_sesion>` (cuando cambia; vacía = reset) | `OK` |
@@ -133,7 +133,7 @@ empieza con `ENQ`/`ACK` y termina con `EOT`.
 
 | Tópico | Productor → consumidor | Contenido |
 |---|---|---|
-| `wm-solicitudes` | FO, WS_E (riego manual) → CENTRAL | Petición de riego |
+| `wm-solicitudes` | FO, WS_E (riego manual) → CENTRAL | Petición de riego (la de los FO en claro; la de la WS, cifrada) |
 | `wm-central` | CENTRAL → WS_E, FO | `ORDEN` (cifrada) para los Engines; `NOTIFICACION` y `ESTADO_RED` (en claro) para los operarios |
 | `wm-eventos-ws` | WS_E → CENTRAL | `RIEGO_INICIADO`, `RIEGO_FINALIZADO`… (cifrados) |
 | `wm-telemetria` | WS_E → CENTRAL, FO | Caudal y volumen cada segundo (cifrada) |
@@ -166,7 +166,7 @@ cd WM_Front && npm start                             # variables: API_CENTRAL_UR
 En el despliegue no se lanzan a mano: Railway y los composes de [deploy/](deploy/) los arrancan con
 estos argumentos, tomando direcciones y claves de las variables de entorno y del fichero `.env`.
 
-**Menú del Monitor:** `1` registrar en el Registry · `2` dar de baja · `3` ver estado · `4` reautenticar.
+**Menú del Monitor:** `1` registrar en el Registry · `2` dar de baja · `3` ver estado · `4` reautenticar · `5` renovar token.
 **Menú del Engine:** `r <seg>` riego manual · `p` parar · `k` simular fuga · `o` fuga resuelta · `c` simular cambio de clave · `e` estado.
 **Menú del operario:** `1` solicitar riego · `2` ver estaciones y últimos riegos · `3` fichero de servicios · `0` salir.
 **Panel (Front):** estaciones en tiempo real con registro y token, órdenes a una o a todas las WS (regar, bloquear, activar, reset de claves), altas, operarios, clima y alertas, mensajes de WM_W, errores y auditoría.

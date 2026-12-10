@@ -113,6 +113,8 @@ El alta y la baja de estaciones se realizan en `WM_Registry`, que participa en l
 
 Se utiliza un mecanismo de reto-respuesta HMAC entre Monitor y CENTRAL. Después de la autenticación, CENTRAL entrega la clave de sesión.
 
+El token caduca (`TOKEN_VIDA_MIN`). Para renovarlo no basta el token viejo: la estación firma la petición con su clave privada y el Registry la comprueba con el certificado del alta. Así, quien robe un token no puede prolongarlo.
+
 ### Cifrado de mensajes
 
 Los eventos y la telemetría sensibles viajan cifrados con la clave de sesión. Si la clave no coincide o se altera (opción `c` del Engine o reset de claves), los mensajes no se pueden descifrar correctamente.
@@ -154,6 +156,7 @@ En resumen:
 | Engine | Pérdida de conexión o timeout de salud (≤ 3 s). | Estado de avería/fuga; CENTRAL cierra el riego con la telemetría disponible. | Envía el estado final guardado con motivo `AVERIA` si quedó interrumpido. |
 | FO | — | El riego continúa. | Recupera notificaciones/resúmenes pendientes de su grupo. |
 | CENTRAL | Socket / falta de estado de red. | No se admiten nuevas solicitudes. | Recarga BD, concilia riegos y reautentica estaciones. |
+| WM_Registry | El Monitor no obtiene respuesta al registrar o dar de baja. | Solo se pierde el alta/baja: CENTRAL, los riegos y el panel siguen (va en el contenedor de `core`, pero con su propio vigilante). | El vigilante lo rearranca solo a los 20 s. |
 | Kafka | Reintentos periódicos. | Avisos de conexión perdida sin romper los procesos. | Retoma publicación y consumo al reconectar. |
 
 ## 9. Preguntas que nos pueden hacer

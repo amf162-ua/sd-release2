@@ -17,5 +17,7 @@ ENV DB_PATH=/data/water_management.db \
     CERT_PATH=/data/certs/registry.pem KEY_PATH=/data/certs/registry.key \
     PUERTO_SOCKETS=5000
 EXPOSE 8080 8443 5000
-# Si cualquiera de los dos procesos muere, wait -n termina, el contenedor se para y Railway lo reinicia
-CMD ["bash", "-c", "python -u WM_Registry/registry.py & python -u WM_Central/WM_Central.py & wait -n; exit $?"]
+COPY deploy/cloud/arranque_core.sh .
+# Caídas independientes: si cae el Registry se reinicia solo y CENTRAL sigue; si cae CENTRAL,
+# el contenedor termina y Railway lo reinicia (detalles en el script)
+CMD ["bash", "arranque_core.sh"]

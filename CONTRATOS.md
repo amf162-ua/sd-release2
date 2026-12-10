@@ -23,8 +23,9 @@ Fernet (AES-128-CBC + HMAC-SHA256 + marca de tiempo). Se justifica en la memoria
 
 - **Sockets Monitor → Central** (después del AUTH): `ESTADO#<ws_id>#<token_fernet de "OK"|"KO">`. El `ws_id` va en claro para que Central sepa qué clave usar. La respuesta de Central también va cifrada.
 - **Kafka**: sobre `{"ws_id": "WS_01", "cifrado": "<token_fernet del JSON original>"}`.
-  - Cifrados: `wm-eventos-ws`, `wm-telemetria` (WS → Central) y los mensajes `tipo=ORDEN` de `wm-central` (Central → Engine).
+  - Cifrados: `wm-eventos-ws`, `wm-telemetria` (WS → Central), las solicitudes de **riego manual** que el Engine publica en `wm-solicitudes` y los mensajes `tipo=ORDEN` de `wm-central` (Central → Engine).
   - En claro (los leen los FO): `NOTIFICACION` y `ESTADO_RED`.
+  - `wm-solicitudes` es mixto (añadido 10/12): las de los FO van en claro; las de una WS van en el sobre. Central toma el `ws_id` del sobre (el de la clave que lo descifra) y fija `origen=ESTACION` y `operator_id=<ws_id>-LOCAL`. Una solicitud **en claro** con `origen` distinto de `FO` se descarta y se registra `ERROR` en auditoría (si no, se saltaría la comprobación del operario).
   - Regla para el consumidor (corregida 30/11): en los topics cifrados, un mensaje **sin** `cifrado`, o que no se puede descifrar, se descarta, se marca `error_comunicacion` y se registra `ERROR` en auditoría. Nunca se procesa en claro.
   - Regla para el productor: sin `clave_sesion` (WS no autenticada o tras un reset) no se publica en los topics cifrados; se registra en el log.
 - **Engine**: recibe la clave del Monitor en la respuesta al `HOLA`: `ID#<ws_id>#<clave_sesion>`, o `ID#<ws_id>` si el Monitor aún no está autenticado. Es una conexión local entre contenedores del mismo PC.
@@ -45,10 +46,13 @@ Certificado de la WS: el Monitor genera un par RSA y un certificado autofirmado 
 | GET | `/ws/{ws_id}` | — | `{ws_id, ubicacion, huella_cert, activa}` o `404` |
 | PUT | `/ws/{ws_id}` | `X-Token`, `{ubicacion}` | `200` |
 | DELETE | `/ws/{ws_id}` | `X-Token` | `200` (baja: `activa=0`) |
+| POST | `/ws/{ws_id}/token` | `{certificado_pem, ts, firma}` | `200 {ws_id, token}` · `401` si el certificado no es el del alta o la firma no vale · `404` si no está registrada |
 
 Tabla en la BD compartida:
-`credenciales(ws_id PK, ubicacion, huella_cert, clave_auth, clave_sesion, activa, alta_ts)`
+`credenciales(ws_id PK, ubicacion, huella_cert, clave_auth, clave_sesion, activa, alta_ts, token_caduca)`
 donde `clave_auth = SHA-256(token)`. El token en claro no se guarda.
+
+**Caducidad (añadido 10/12):** el token vale `TOKEN_VIDA_MIN` minutos (variable de `core`; 7 días por defecto). Caducado, CENTRAL responde `KO#TOKEN_CADUCADO` a la `PRUEBA` y el Registry `401`; una sesión ya abierta no se corta. La WS lo renueva con la opción 5 del Monitor: firma `RENOVAR#<ws_id>#<ts>` (RSA-PSS, SHA-256) con la clave privada de su certificado, con un margen de reloj de 5 minutos. El token anterior deja de valer.
 
 Central crea la `Estacion` en memoria la primera vez que una WS registrada se autentica (no hace falta reiniciarla).
 
@@ -59,7 +63,7 @@ El token no viaja nunca en claro: reto-respuesta con HMAC.
 1. Monitor → Central: `AUTH#<ws_id>`
 2. Central → Monitor: `RETO#<nonce aleatorio>` (o `KO#WS_NO_REGISTRADA`)
 3. Monitor → Central: `PRUEBA#<ws_id>#<hex(HMAC-SHA256(clave_auth, nonce))>#<salud>`
-4. Central → Monitor: `OK#<ws_id>#<clave_sesion cifrada con derivar_clave(clave_auth)>` o `KO#CREDENCIAL_INVALIDA` / `KO#ID_YA_CONECTADO`
+4. Central → Monitor: `OK#<ws_id>#<clave_sesion cifrada con derivar_clave(clave_auth)>` o `KO#CREDENCIAL_INVALIDA` / `KO#TOKEN_CADUCADO` / `KO#ID_YA_CONECTADO`
 
 Reset de claves (opción en Central): `clave_sesion = NULL`. En el siguiente `ESTADO`, Central responde `KO#REAUTENTICAR`; la WS queda fuera de servicio hasta que el operador use la opción **Reautenticar** del menú del Monitor, que repite los pasos 1-4.
 
@@ -102,7 +106,7 @@ Banderas independientes: `bloqueada` (orden manual) y `alerta_clima` (WM_W). Al 
 {"ts": "2026-11-09T09:40:12+01:00", "actor": "WS_01", "ip": "10.0.0.5", "accion": "AUTH_OK", "descripcion": "Autenticación correcta"}
 ```
 
-Acciones: `AUTH_OK`, `AUTH_KO`, `REGISTRO`, `BAJA`, `CLAVES_RESET`, `FUGA`, `FUGA_RESUELTA`, `ESTADO_WS`, `BLOQUEO`, `RIEGO_INICIADO`, `RIEGO_FINALIZADO`, `ALERTA_CLIMA`, `ALERTA_CANCELADA`, `ERROR`.
+Acciones: `AUTH_OK`, `AUTH_KO`, `REGISTRO`, `TOKEN_RENOVADO`, `BAJA`, `CLAVES_RESET`, `FUGA`, `FUGA_RESUELTA`, `ESTADO_WS`, `BLOQUEO`, `RIEGO_INICIADO`, `RIEGO_FINALIZADO`, `ALERTA_CLIMA`, `ALERTA_CANCELADA`, `ERROR`.
 La IP de una WS sale del socket (`addr`). Los FO añaden su IP al campo `ip` de la solicitud en Kafka (la declaran ellos).
 
 ## 6. Puertos y variables

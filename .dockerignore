@@ -5,6 +5,7 @@
 **/*.db
 **/data/
 deploy
+!deploy/cloud/arranque_core.sh
 prompts
 *.md
 certs/*.key

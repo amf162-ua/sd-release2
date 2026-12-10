@@ -6,11 +6,38 @@ import sqlite3
 import time
 
 # Columnas que se pueden mostrar: nunca clave_auth ni clave_sesion
-COLUMNAS_PUBLICAS = ('ws_id', 'ubicacion', 'huella_cert', 'activa', 'alta_ts')
+COLUMNAS_PUBLICAS = ('ws_id', 'ubicacion', 'huella_cert', 'activa', 'alta_ts', 'token_caduca')
 
 
 class YaExiste(Exception):
     pass
+
+
+def _nueva_caducidad():
+    """Instante (segundos epoch) en que caduca un token emitido ahora. Por defecto, 7 días."""
+    return int(time.time()) + 60 * int(os.environ.get('TOKEN_VIDA_MIN') or 7 * 24 * 60)
+
+
+def _nuevo_token():
+    """(token, clave_auth): el token se entrega a la estación y en la BD queda solo su SHA-256."""
+    token = secrets.token_urlsafe(32)
+    return token, hashlib.sha256(token.encode()).hexdigest()
+
+
+def _migrar(conn):
+    """BD anterior a los tokens caducables: añade la columna y da a los tokens ya emitidos
+    una vida completa desde ahora."""
+    columnas = [c[1] for c in conn.execute("PRAGMA table_info(credenciales)")]
+    if 'token_caduca' in columnas:
+        return
+    try:
+        conn.execute("ALTER TABLE credenciales ADD COLUMN token_caduca INTEGER NOT NULL DEFAULT 0")
+        conn.execute("UPDATE credenciales SET token_caduca = ?", (_nueva_caducidad(),))
+    except sqlite3.OperationalError as e:
+        # Registry y CENTRAL arrancan a la vez: si el otro proceso ya la ha añadido, nada que hacer
+        if 'duplicate column' not in str(e):
+            raise
+
 
 def abrir(ruta):
     carpeta = os.path.dirname(ruta)
@@ -29,17 +56,19 @@ def abrir(ruta):
         clave_auth   TEXT NOT NULL,
         clave_sesion TEXT,
         activa       INTEGER NOT NULL DEFAULT 1,
-        alta_ts      TEXT NOT NULL
+        alta_ts      TEXT NOT NULL,
+        token_caduca INTEGER NOT NULL DEFAULT 0
         )
     """)
+    _migrar(conn)
     conn.commit()
     return conn
 
 def crear(conn, ws_id, ubicacion, huella_cert):
     """Da de alta una estación y devuelve el token. El token solo existe aquí: en la BD se guarda su hash.
     Si la estación existía pero estaba dada de baja (activa=0), permite volver a registrarla con un nuevo token."""
-    token = secrets.token_urlsafe(32)
-    clave_auth = hashlib.sha256(token.encode()).hexdigest()
+    token, clave_auth = _nuevo_token()
+    caduca = _nueva_caducidad()
     alta_ts = time.strftime('%Y-%m-%d %H:%M:%S')
     fila = conn.execute("SELECT activa FROM credenciales WHERE ws_id = ?", (ws_id,)).fetchone()
     if fila is not None:
@@ -47,16 +76,16 @@ def crear(conn, ws_id, ubicacion, huella_cert):
             raise YaExiste(ws_id)
         conn.execute(
             "UPDATE credenciales SET ubicacion = ?, huella_cert = ?, clave_auth = ?, "
-            "clave_sesion = NULL, activa = 1, alta_ts = ? WHERE ws_id = ?",
-            (ubicacion, huella_cert, clave_auth, alta_ts, ws_id),
+            "clave_sesion = NULL, activa = 1, alta_ts = ?, token_caduca = ? WHERE ws_id = ?",
+            (ubicacion, huella_cert, clave_auth, alta_ts, caduca, ws_id),
         )
         conn.commit()
         return token
 
     conn.execute(
-        "INSERT INTO credenciales (ws_id, ubicacion, huella_cert, clave_auth, alta_ts) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (ws_id, ubicacion, huella_cert, clave_auth, alta_ts),
+        "INSERT INTO credenciales (ws_id, ubicacion, huella_cert, clave_auth, alta_ts, token_caduca) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (ws_id, ubicacion, huella_cert, clave_auth, alta_ts, caduca),
     )
     conn.commit()
     return token
@@ -98,16 +127,33 @@ def actualizar_ubicacion(conn, ws_id, ubicacion):
 
 
 def verificar_token(conn, ws_id, token):
-    """True si el token corresponde a esa estación y la estación está activa."""
+    """True si el token corresponde a esa estación, no ha caducado y la estación está activa."""
     hash_recibido = hashlib.sha256(token.encode()).hexdigest()
     fila = conn.execute(
-        "SELECT clave_auth, activa FROM credenciales WHERE ws_id = ?", (ws_id,)
+        "SELECT clave_auth, activa, token_caduca FROM credenciales WHERE ws_id = ?", (ws_id,)
     ).fetchone()
     if fila is None:
         return False
-    clave_auth, activa = fila
+    clave_auth, activa, caduca = fila
     # compare_digest tarda lo mismo acierte o falle: evita adivinar el secreto midiendo tiempos
-    return hmac.compare_digest(hash_recibido, clave_auth) and activa == 1
+    return hmac.compare_digest(hash_recibido, clave_auth) and activa == 1 and time.time() < caduca
+
+
+def token_caducado(conn, ws_id):
+    fila = conn.execute("SELECT token_caduca FROM credenciales WHERE ws_id = ?", (ws_id,)).fetchone()
+    return fila is None or time.time() >= fila[0]
+
+
+def renovar_token(conn, ws_id):
+    """Sustituye el token de una estación activa por uno nuevo y lo devuelve (None si no existe
+    o está de baja). El anterior deja de valer. No toca clave_sesion: la sesión abierta sigue."""
+    token, clave_auth = _nuevo_token()
+    cur = conn.execute(
+        "UPDATE credenciales SET clave_auth = ?, token_caduca = ? WHERE ws_id = ? AND activa = 1",
+        (clave_auth, _nueva_caducidad(), ws_id),
+    )
+    conn.commit()
+    return token if cur.rowcount else None
 
 
 def datos_auth(conn, ws_id):

@@ -345,7 +345,32 @@ class Central:
                 self.log(f"[CRIPTO] {aviso}")
                 auditoria.registrar(ws_id or "DESCONOCIDO", "kafka", "ERROR", aviso, topic=topic)
             return None
-    
+
+    def _solicitud_kafka(self, msg):
+        """
+        wm-solicitudes es un topic mixto: los FO publican en claro (el enunciado no les pide
+        cifrar) y las WS publican su riego manual en el sobre cifrado.
+        Devuelve la solicitud lista para procesar, o None si hay que descartarla.
+        """
+        if 'cifrado' in msg:
+            sol = self._descifrar_mensaje_ws(K.TOPIC_SOLICITUDES, msg)
+            if sol is None:
+                return None
+            # Lo que vale es la WS cuya clave ha descifrado el sobre, no lo que diga dentro
+            sol['ws_id'] = msg['ws_id']
+            sol['origen'] = 'ESTACION'
+            sol['operator_id'] = f"{msg['ws_id']}-LOCAL"
+            return sol
+        if msg.get('origen', 'FO') != 'FO':
+            # Una solicitud en claro que dice venir de una WS (o de CENTRAL) se saltaría la
+            # comprobación del operario: se descarta como mensaje no válido
+            aviso = f"Solicitud en claro con origen {msg.get('origen')} descartada"
+            self.log(f"[CRIPTO] {aviso}: {msg}")
+            auditoria.registrar(msg.get('ws_id') or "DESCONOCIDO", msg.get('ip', 'kafka'), "ERROR",
+                                aviso, topic=K.TOPIC_SOLICITUDES)
+            return None
+        return msg
+
     def bucle_kafka(self):
         self.productor = K.crear_productor(self.servidor_kafka, self.log)
         topics = [K.TOPIC_SOLICITUDES, K.TOPIC_EVENTOS_WS, K.TOPIC_TELEMETRIA]
@@ -358,7 +383,9 @@ class Central:
                         self.log(f"[KAFKA] Solicitud descartada ({msg.get('operator_id')} -> "
                                  f"{msg.get('ws_id')}): se hizo mientras CENTRAL estaba caída")
                     else:
-                        self.procesar_solicitud(msg)
+                        sol = self._solicitud_kafka(msg)
+                        if sol:
+                            self.procesar_solicitud(sol)
                 elif topic == K.TOPIC_EVENTOS_WS:
                     descifrado = self._descifrar_mensaje_ws(topic, msg)
                     if descifrado:
@@ -455,6 +482,11 @@ class Central:
         ws_id, reto, clave, ubicacion = pendiente
         if not auth.prueba_valida(clave, reto, campos[2]):
             return self._rechazar_auth(ws_id, addr, 'CREDENCIAL_INVALIDA'), None
+        # Se mira después del HMAC: solo quien conoce el token se entera de que ha caducado.
+        # Una sesión ya abierta no se corta; la caducidad se exige en la siguiente autenticación.
+        with self._credenciales() as conn:
+            if credenciales.token_caducado(conn, ws_id):
+                return self._rechazar_auth(ws_id, addr, 'TOKEN_CADUCADO'), None
         with self.lock:
             ws = self.estaciones.get(ws_id)
             if ws and ws.conectada:
