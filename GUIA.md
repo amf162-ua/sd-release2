@@ -113,6 +113,8 @@ El alta y la baja de estaciones se realizan en `WM_Registry`, que participa en l
 
 Se utiliza un mecanismo de reto-respuesta HMAC entre Monitor y CENTRAL. Después de la autenticación, CENTRAL entrega la clave de sesión.
 
+El token caduca (`TOKEN_VIDA_MIN`). Para renovarlo no basta el token viejo: la estación firma la petición con su clave privada y el Registry la comprueba con el certificado del alta. Así, quien robe un token no puede prolongarlo.
+
 ### Cifrado de mensajes
 
 Los eventos y la telemetría sensibles viajan cifrados con la clave de sesión. Si la clave no coincide o se altera (opción `c` del Engine o reset de claves), los mensajes no se pueden descifrar correctamente.

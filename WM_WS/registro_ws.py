@@ -27,6 +27,18 @@ def opcion_registrar(url, ca, carpeta, ws_id, ubicacion):
     return f"{ws_id} registrada correctamente en el Registry."
 
 
+def opcion_renovar(url, ca, carpeta, ws_id):
+    ident = identidad.cargar(carpeta)
+    if not ident or not ident.token:
+        return f"{ws_id} no está registrada: use primero la opción 1."
+    try:
+        token = registry_cliente.renovar_token(url, ca, ws_id, ident.cert_pem, ident.clave_pem)
+    except ErrorRegistry as e:
+        return _explicar(e)
+    identidad.guardar_token(carpeta, token)
+    return f"Token de {ws_id} renovado. Se usará en la próxima autenticación con CENTRAL."
+
+
 def opcion_baja(url, ca, carpeta, ws_id):
     ident = identidad.cargar(carpeta)
     if not ident or not ident.token:

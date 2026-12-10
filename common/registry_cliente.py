@@ -2,8 +2,11 @@
 
 import json
 import ssl
+import time
 import urllib.error
 import urllib.request
+
+from common import certificados
 
 TIMEOUT = 5
 
@@ -48,6 +51,14 @@ def registrar(url, ca, ws_id, ubicacion, certificado_pem):
     """POST /ws. Devuelve el token (solo se entrega esta vez)."""
     datos = {'ws_id': ws_id, 'ubicacion': ubicacion, 'certificado_pem': certificado_pem}
     return _peticion('POST', f"{url}/ws", ca, datos)['token']
+
+
+def renovar_token(url, ca, ws_id, certificado_pem, clave_pem):
+    """POST /ws/<ws_id>/token firmado con la clave privada de la WS. Devuelve el token nuevo."""
+    ts = int(time.time())
+    firma = certificados.firmar(clave_pem, certificados.mensaje_renovacion(ws_id, ts))
+    datos = {'certificado_pem': certificado_pem, 'ts': ts, 'firma': firma}
+    return _peticion('POST', f"{url}/ws/{ws_id}/token", ca, datos)['token']
 
 
 def dar_de_baja(url, ca, ws_id, token):

@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -9,6 +10,9 @@ from common import auditoria, certificados, credenciales
 
 app = Flask(__name__)
 app.config['DB_PATH'] = os.environ.get('DB_PATH', 'data/water_management.db')
+
+MARGEN_FIRMA = 300     # s de diferencia admitida entre el reloj de la WS y el del Registry
+
 
 def bd():
     return credenciales.abrir(app.config['DB_PATH'])
@@ -83,7 +87,7 @@ def modificar(ws_id):
         # Primero la autenticación (401) y después los datos (400)
         if not _token_valido(conn, ws_id):
             auditar("AUTH_KO", f"Token no válido para {ws_id} en el Registry", ws_id)
-            return jsonify({'error': 'Token ausente o no válido'}), 401
+            return jsonify({'error': 'Token ausente, no válido o caducado'}), 401
         datos = request.get_json(silent=True) or {}
         ubicacion = datos.get('ubicacion')
         if not ubicacion:
@@ -100,12 +104,41 @@ def baja(ws_id):
     try:
         if not _token_valido(conn, ws_id):
             auditar("AUTH_KO", f"Token no válido para {ws_id} en el Registry", ws_id)
-            return jsonify({'error': 'Token ausente o no válido'}), 401
+            return jsonify({'error': 'Token ausente, no válido o caducado'}), 401
         auditar("BAJA", f"Baja de {ws_id} en el Registry", ws_id)
         credenciales.dar_de_baja(conn, ws_id)
     finally:
         conn.close()
     return jsonify({'ws_id': ws_id, 'activa': False})
+
+
+@app.post('/ws/<ws_id>/token')
+def renovar(ws_id):
+    """Token nuevo para una WS ya registrada (p. ej. si le ha caducado). No vale presentar el
+    token viejo: la WS demuestra quién es firmando con la clave privada de su certificado."""
+    datos = request.get_json(silent=True) or {}
+    cert, ts, firma = datos.get('certificado_pem'), datos.get('ts'), datos.get('firma')
+    if not (isinstance(cert, str) and isinstance(ts, int) and isinstance(firma, str)):
+        return jsonify({'error': 'Faltan campos: certificado_pem, ts, firma'}), 400
+    conn = bd()
+    try:
+        estacion = credenciales.obtener(conn, ws_id)
+        if estacion is None or not estacion['activa']:
+            return jsonify({'error': f'La estación {ws_id} no está registrada'}), 404
+        try:
+            es_su_certificado = certificados.huella(cert) == estacion['huella_cert']
+        except certificados.ErrorCertificado:
+            es_su_certificado = False
+        # 1. es el certificado del alta, 2. la petición es reciente, 3. tiene su clave privada
+        if not (es_su_certificado and abs(time.time() - ts) <= MARGEN_FIRMA
+                and certificados.firma_valida(cert, certificados.mensaje_renovacion(ws_id, ts), firma)):
+            auditar("AUTH_KO", f"Renovación de token rechazada para {ws_id}", ws_id)
+            return jsonify({'error': 'Certificado o firma no válidos'}), 401
+        token = credenciales.renovar_token(conn, ws_id)
+    finally:
+        conn.close()
+    auditar("TOKEN_RENOVADO", f"Token nuevo para {ws_id}", ws_id)
+    return jsonify({'ws_id': ws_id, 'token': token})
 
 
 @app.get('/system')

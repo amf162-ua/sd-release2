@@ -86,6 +86,8 @@ class Monitor:
                     self.clave_sesion = auth.autenticar_monitor(canal, self.ws_id, ident.token, self.salud)
                 except auth.ErrorAuth as e:
                     log(f"[MONITOR {self.ws_id}] CENTRAL rechazó la autenticación: {e}")
+                    if str(e) == 'TOKEN_CADUCADO':
+                        log(f"[MONITOR {self.ws_id}] El token ha caducado: use la opción 5 del menú")
                     canal.despedir()
                     time.sleep(5)
                     continue
@@ -149,6 +151,7 @@ class Monitor:
             "  2) Dar de baja en el Registry\n"
             "  3) Ver estado\n"
             "  4) Reautenticar en CENTRAL \n"
+            "  5) Renovar el token del Registry\n"
             "Opción: ")
 
     def bucle_menu(self):
@@ -175,6 +178,9 @@ class Monitor:
                     print("Reautenticando en CENTRAL...")
                 else:
                     print("No hace falta: CENTRAL no ha revocado las claves")
+            elif opcion == '5':
+                print(registro_ws.opcion_renovar(self.url_registry, self.ca_registry,
+                                                 self.carpeta, self.ws_id))
             elif opcion:
                 print("Opción no válida")
 

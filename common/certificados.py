@@ -1,9 +1,14 @@
 import datetime
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509.oid import NameOID
+
+
+# Relleno de las firmas RSA
+_PSS = padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.DIGEST_LENGTH)
 
 
 class ErrorCertificado(Exception):
@@ -45,6 +50,27 @@ def _cargar(certificado_pem):
 def huella(certificado_pem):
     """SHA-256 del certificado en hexadecimal (64 caracteres)."""
     return _cargar(certificado_pem).fingerprint(hashes.SHA256()).hex()
+
+
+def firmar(clave_pem, mensaje):
+    """Firma RSA (hexadecimal) de un texto con la clave privada de la estación."""
+    clave = serialization.load_pem_private_key(clave_pem.encode(), password=None)
+    return clave.sign(mensaje.encode(), _PSS, hashes.SHA256()).hex()
+
+
+def firma_valida(certificado_pem, mensaje, firma):
+    """True si el texto lo firmó quien tiene la clave privada de ese certificado."""
+    try:
+        _cargar(certificado_pem).public_key().verify(
+            bytes.fromhex(firma), mensaje.encode(), _PSS, hashes.SHA256())
+        return True
+    except (InvalidSignature, ValueError, TypeError):
+        return False
+
+
+def mensaje_renovacion(ws_id, ts):
+    """Texto que firma la estación para renovar su token. Lleva la hora para que no sirva después."""
+    return f"RENOVAR#{ws_id}#{ts}"
 
 
 def nombre_comun(certificado_pem):

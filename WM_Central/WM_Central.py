@@ -482,6 +482,11 @@ class Central:
         ws_id, reto, clave, ubicacion = pendiente
         if not auth.prueba_valida(clave, reto, campos[2]):
             return self._rechazar_auth(ws_id, addr, 'CREDENCIAL_INVALIDA'), None
+        # Se mira después del HMAC: solo quien conoce el token se entera de que ha caducado.
+        # Una sesión ya abierta no se corta; la caducidad se exige en la siguiente autenticación.
+        with self._credenciales() as conn:
+            if credenciales.token_caducado(conn, ws_id):
+                return self._rechazar_auth(ws_id, addr, 'TOKEN_CADUCADO'), None
         with self.lock:
             ws = self.estaciones.get(ws_id)
             if ws and ws.conectada:

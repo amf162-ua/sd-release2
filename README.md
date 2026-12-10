@@ -106,7 +106,7 @@ sd-release2/
 
 ### Seguridad
 
-- **Registro:** el Monitor genera su par RSA y un certificado autofirmado (`CN=<ws_id>`); la clave privada no sale de la estación. El Registry devuelve un **token** que solo se entrega una vez y guarda solo su **SHA-256**.
+- **Registro:** el Monitor genera su par RSA y un certificado autofirmado (`CN=<ws_id>`); la clave privada no sale de la estación. El Registry devuelve un **token** que solo se entrega una vez y guarda solo su **SHA-256**. El token **caduca** a los `TOKEN_VIDA_MIN` minutos (7 días por defecto) y se renueva desde el Monitor firmando con la clave privada de la estación.
 - **Autenticación (sockets):** `AUTH#<ws_id>` → `RETO#<nonce>` → `PRUEBA#<ws_id>#<HMAC(SHA-256(token), nonce)>#<salud>` → `OK#<ws_id>#<clave_sesion cifrada>`. El token nunca viaja.
 - **Cifrado:** clave **Fernet** única por WS y por sesión. Cifra el `ESTADO` de los sockets (y su respuesta) y el sobre de Kafka. Un mensaje en claro o con otra clave se descarta y queda en auditoría.
 - **Reset de claves:** desde el panel; la WS queda sin clave (y su Engine también, con `CLAVE#` vacío) hasta que el operador elige **Reautenticar** en el Monitor.
@@ -123,7 +123,7 @@ empieza con `ENQ`/`ACK` y termina con `EOT`.
 | Origen → destino | Petición | Respuesta |
 |---|---|---|
 | Monitor → CENTRAL | `AUTH#<ws_id>` | `RETO#<nonce>` o `KO#WS_NO_REGISTRADA` |
-| Monitor → CENTRAL | `PRUEBA#<ws_id>#<hmac>#<OK\|KO>` | `OK#<ws_id>#<clave cifrada>`, `KO#CREDENCIAL_INVALIDA` o `KO#ID_YA_CONECTADO` |
+| Monitor → CENTRAL | `PRUEBA#<ws_id>#<hmac>#<OK\|KO>` | `OK#<ws_id>#<clave cifrada>`, `KO#CREDENCIAL_INVALIDA`, `KO#TOKEN_CADUCADO` o `KO#ID_YA_CONECTADO` |
 | Monitor → CENTRAL | `ESTADO#<ws_id>#<Fernet({"salud"})>` (al cambiar y cada 2 s) | `OK#<Fernet({"resultado":"OK"})>`, `KO#REAUTENTICAR` o `KO#MENSAJE_NO_VALIDO` |
 | Engine → Monitor | `HOLA` | `ID#<ws_id>[#<clave_sesion>]` |
 | Monitor → Engine | `CLAVE#<clave_sesion>` (cuando cambia; vacía = reset) | `OK` |
@@ -166,7 +166,7 @@ cd WM_Front && npm start                             # variables: API_CENTRAL_UR
 En el despliegue no se lanzan a mano: Railway y los composes de [deploy/](deploy/) los arrancan con
 estos argumentos, tomando direcciones y claves de las variables de entorno y del fichero `.env`.
 
-**Menú del Monitor:** `1` registrar en el Registry · `2` dar de baja · `3` ver estado · `4` reautenticar.
+**Menú del Monitor:** `1` registrar en el Registry · `2` dar de baja · `3` ver estado · `4` reautenticar · `5` renovar token.
 **Menú del Engine:** `r <seg>` riego manual · `p` parar · `k` simular fuga · `o` fuga resuelta · `c` simular cambio de clave · `e` estado.
 **Menú del operario:** `1` solicitar riego · `2` ver estaciones y últimos riegos · `3` fichero de servicios · `0` salir.
 **Panel (Front):** estaciones en tiempo real con registro y token, órdenes a una o a todas las WS (regar, bloquear, activar, reset de claves), altas, operarios, clima y alertas, mensajes de WM_W, errores y auditoría.

@@ -138,7 +138,7 @@ docker compose -f compose.fo.yml up -d
 
 ### Opciones de los menús
 
-- **Monitor:** `1` registrar · `2` dar de baja · `3` ver estado · `4` reautenticar.
+- **Monitor:** `1` registrar · `2` dar de baja · `3` ver estado · `4` reautenticar · `5` renovar token.
 - **Engine:** `r 10` riego manual · `p` parar · `k` simular fuga · `o` fuga resuelta · `c` simular cambio de clave · `e` estado.
 - **Operario:** `1` pedir riego · `2` ver estaciones y últimos riegos · `3` fichero de servicios · `0` salir.
 - **Panel (front), por estación:** Bloquear · Activar · Reset claves (cuando tiene token activo).
@@ -171,6 +171,7 @@ docker compose -f compose.fo.yml up -d
 | S5 | Mensajes no descifrables | En Engine: `c` | CENTRAL avisa de mensajes no comprensibles. Pulsar `c` otra vez → se recupera. |
 | S6 | Auditoría | Consultar `/audit` en la API de core o la pestaña de auditoría del panel | Eventos con fecha, actor, IP, acción y descripción. |
 | S7 | Baja en el Registry | En Monitor: `2` | Estación dada de baja; ya no puede autenticarse. |
+| S8 | Token caducado | Antes de la demo, `TOKEN_VIDA_MIN=2` en `core` (Railway). Registrar una WS nueva, esperar 2 min y `docker restart ws3-monitor`. Después, opción `5` | CENTRAL rechaza con `TOKEN_CADUCADO` (log y auditoría). Al renovar, se autentica sola en unos segundos. La variable solo afecta a los tokens emitidos o renovados desde entonces; al acabar, quitarla. |
 
 ### 5.3. Clima (WM_W)
 
@@ -239,6 +240,8 @@ docker rm -f ws3-monitor ws3-engine fo3
 | Monitor: *El Registry respondió 409* al registrar | Esa estación ya está dada de alta (activa) con otro token, que este Monitor no tiene. Usa otro ID de estación, o da de baja la original desde el Monitor que tenga su token. |
 | Monitor: *El Registry respondió 401* al dar de baja | El token guardado no es el del Registry (otra BD). Limpia `/app/identidad/*` y vuelve a registrar con la opción `1`. |
 | Monitor: CENTRAL rechazó la autenticación: `WS_NO_REGISTRADA` | La estación no está registrada en la BD actual de core: utiliza la opción `1` del menú del Monitor. |
+| Monitor: CENTRAL rechazó la autenticación: `TOKEN_CADUCADO` | Opción `5` del Monitor (renovar token). |
+| Monitor: *Certificado o firma no válidos* (401) al renovar | El reloj del PC difiere más de 5 min del real, o la identidad no es la del alta. |
 | Monitor: *WM_Registry no responde* | El Registry está caído (ver R6), `certs/registry.pem` no es el que muestra el log de `core`, o `REGISTRY_URL` mal escrita. Volver a copiar el certificado (paso 2.1 bis) |
 | Monitor: *La URL del Registry debe ser https://* | `REGISTRY_URL` empieza por `http://`: cambiarla a `https://` |
 | Las estaciones no conectan con Central o Kafka | Verifica los TCP Proxies en `deploy/lab/.env` y ejecuta de nuevo `docker compose … up -d`. |
