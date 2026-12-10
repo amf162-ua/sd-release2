@@ -289,6 +289,22 @@ def test_reautenticarse_da_una_clave_nueva(central):
     assert nueva != vieja                            # la clave antigua ya no sirve
 
 
+def test_tras_el_reset_queda_fuera_de_servicio_hasta_reautenticarse(central):
+    token = _registrar(central)
+    canal = _conectar(central)
+    auth.autenticar_monitor(canal, "WS_77", token, "OK")
+    ws = central.estaciones["WS_77"]
+
+    central.revocar_claves("WS_77", "127.0.0.1")
+    assert ws.estado == "FUERA_SERVICIO"
+    canal.cerrar()                                   # el Monitor se desconecta: sigue igual
+    time.sleep(0.1)
+    assert not ws.conectada and ws.estado == "FUERA_SERVICIO"
+
+    auth.autenticar_monitor(_conectar(central), "WS_77", token, "OK")
+    assert ws.estado == "DISPONIBLE"
+
+
 def test_reset_de_una_estacion_que_no_existe(central):
     ok, _ = central.revocar_claves("WS_99", "127.0.0.1")
     assert ok is False

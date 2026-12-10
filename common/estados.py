@@ -3,7 +3,7 @@
 DISPONIBLE = 'DISPONIBLE'          # VERDE: activada y a la espera de una solicitud
 REGANDO = 'REGANDO'                # VERDE PARPADEANDO: suministrando agua
 FUGA = 'FUGA'                      # ROJO: el sensor (o el Monitor) ha detectado una avería
-FUERA_SERVICIO = 'FUERA_SERVICIO'  # NARANJA: bloqueada por orden de CENTRAL
+FUERA_SERVICIO = 'FUERA_SERVICIO'  # NARANJA: bloqueada, con alerta de clima o con las claves revocadas
 DESCONECTADA = 'DESCONECTADA'      # GRIS: el Monitor no está conectado a CENTRAL
 
 # Salud que el Engine responde al Monitor y que el Monitor reporta a CENTRAL
