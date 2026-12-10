@@ -219,3 +219,64 @@ def test_central_y_engine_intercambian_mensajes_cifrados(tmp_path, monkeypatch):
     tel_ok = central._descifrar_mensaje_ws(K.TOPIC_TELEMETRIA, sobre_recuperado)
     assert tel_ok["caudal"] == 14.9
     assert ws.error_comunicacion is None
+
+def test_riego_manual_del_engine_viaja_cifrado_y_central_lo_acepta(tmp_path, monkeypatch):
+    monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(tmp_path / "auditoria.jsonl"))
+    bd = BaseDatos(str(tmp_path / "test.db"))
+    bd.guardar_estacion("WS_01", "Alicante")
+    central = Central(puerto_sockets=0, servidor_kafka="localhost:9092", bd=bd)
+    ws = central.estaciones["WS_01"]
+    ws.clave_sesion = generar_clave()
+
+    engine = Engine("localhost:9092", "localhost", 6000)
+    engine.ws_id = "WS_01"
+    enviados = []
+    monkeypatch.setattr(K, "publicar", lambda prod, topic, key, val, log_fn=print: enviados.append((topic, val)) or True)
+
+    # Sin clave de sesión la solicitud no sale
+    assert engine.publicar(K.TOPIC_SOLICITUDES, {"origen": "ESTACION", "duracion": 10}) is False
+    assert enviados == []
+
+    engine.clave_sesion = ws.clave_sesion
+    assert engine.publicar(K.TOPIC_SOLICITUDES, {"order_id": "ORD-M", "origen": "ESTACION",
+                                                 "operator_id": "WS_01-LOCAL", "duracion": 10})
+    topic, sobre = enviados[0]
+    assert topic == K.TOPIC_SOLICITUDES
+    assert set(sobre) == {"ws_id", "cifrado"}
+
+    sol = central._solicitud_kafka(sobre)
+    assert sol["ws_id"] == "WS_01"
+    assert sol["origen"] == "ESTACION"
+    assert sol["operator_id"] == "WS_01-LOCAL"
+    assert sol["duracion"] == 10
+
+
+def test_central_filtra_solicitudes_en_claro_o_con_clave_ajena(tmp_path, monkeypatch):
+    monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(tmp_path / "auditoria.jsonl"))
+    bd = BaseDatos(str(tmp_path / "test.db"))
+    bd.guardar_estacion("WS_01", "Alicante")
+    bd.guardar_estacion("WS_02", "Elche")
+    central = Central(puerto_sockets=0, servidor_kafka="localhost:9092", bd=bd)
+    central.estaciones["WS_01"].clave_sesion = generar_clave()
+    central.estaciones["WS_02"].clave_sesion = generar_clave()
+
+    # La de un FO va en claro y pasa tal cual (luego se comprueba el operario)
+    fo = {"order_id": "ORD-1", "operator_id": "OP_01", "ws_id": "WS_01", "duracion": 5, "origen": "FO"}
+    assert central._solicitud_kafka(fo) is fo
+
+    # En claro diciendo venir de una WS: se descarta y queda en auditoría
+    falsa = {"order_id": "ORD-2", "operator_id": "WS_01-LOCAL", "ws_id": "WS_01", "duracion": 5,
+             "origen": "ESTACION"}
+    assert central._solicitud_kafka(falsa) is None
+    assert auditoria.leer_ultimos(10)[-1]["accion"] == "ERROR"
+
+    # Cifrada con otra clave: no se descifra
+    mala = K.empaquetar_cifrado("WS_01", generar_clave(), {"ws_id": "WS_01", "duracion": 5})
+    assert central._solicitud_kafka(mala) is None
+
+    # WS_02 cifra con su clave pero pide regar WS_01: manda el ws_id del sobre
+    sobre = K.empaquetar_cifrado("WS_02", central.estaciones["WS_02"].clave_sesion,
+                                 {"ws_id": "WS_01", "operator_id": "OP_01", "duracion": 5})
+    sol = central._solicitud_kafka(sobre)
+    assert sol["ws_id"] == "WS_02"
+    assert sol["operator_id"] == "WS_02-LOCAL"

@@ -23,8 +23,9 @@ Fernet (AES-128-CBC + HMAC-SHA256 + marca de tiempo). Se justifica en la memoria
 
 - **Sockets Monitor → Central** (después del AUTH): `ESTADO#<ws_id>#<token_fernet de "OK"|"KO">`. El `ws_id` va en claro para que Central sepa qué clave usar. La respuesta de Central también va cifrada.
 - **Kafka**: sobre `{"ws_id": "WS_01", "cifrado": "<token_fernet del JSON original>"}`.
-  - Cifrados: `wm-eventos-ws`, `wm-telemetria` (WS → Central) y los mensajes `tipo=ORDEN` de `wm-central` (Central → Engine).
+  - Cifrados: `wm-eventos-ws`, `wm-telemetria` (WS → Central), las solicitudes de **riego manual** que el Engine publica en `wm-solicitudes` y los mensajes `tipo=ORDEN` de `wm-central` (Central → Engine).
   - En claro (los leen los FO): `NOTIFICACION` y `ESTADO_RED`.
+  - `wm-solicitudes` es mixto (añadido 10/12): las de los FO van en claro; las de una WS van en el sobre. Central toma el `ws_id` del sobre (el de la clave que lo descifra) y fija `origen=ESTACION` y `operator_id=<ws_id>-LOCAL`. Una solicitud **en claro** con `origen` distinto de `FO` se descarta y se registra `ERROR` en auditoría (si no, se saltaría la comprobación del operario).
   - Regla para el consumidor (corregida 30/11): en los topics cifrados, un mensaje **sin** `cifrado`, o que no se puede descifrar, se descarta, se marca `error_comunicacion` y se registra `ERROR` en auditoría. Nunca se procesa en claro.
   - Regla para el productor: sin `clave_sesion` (WS no autenticada o tras un reset) no se publica en los topics cifrados; se registra en el log.
 - **Engine**: recibe la clave del Monitor en la respuesta al `HOLA`: `ID#<ws_id>#<clave_sesion>`, o `ID#<ws_id>` si el Monitor aún no está autenticado. Es una conexión local entre contenedores del mismo PC.

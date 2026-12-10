@@ -99,7 +99,7 @@ sd-release2/
 | WS_M → Registry | HTTPS (REST) | TLS de extremo a extremo con certificado **fijado** | Alta y baja de la WS; recibe su token |
 | WS_M ↔ CENTRAL | Sockets | Reto-respuesta HMAC; después todo cifrado con la clave de sesión | Autenticación y estado de salud (latido cada 2 s) |
 | WS_E ↔ WS_M | Sockets (local) | — | ID del Engine, su clave de sesión y su salud cada segundo |
-| WS_E ↔ CENTRAL | Kafka | Sobre cifrado `{"ws_id", "cifrado"}` | Órdenes, eventos de riego y telemetría |
+| WS_E ↔ CENTRAL | Kafka | Sobre cifrado `{"ws_id", "cifrado"}` | Órdenes, solicitudes de riego manual, eventos de riego y telemetría |
 | FO ↔ CENTRAL | Kafka | En claro (no lo exige el enunciado) | Solicitudes y notificaciones |
 | WM_W → API_Central | HTTPS (REST) | Cabecera `X-API-Key` | Alertas de clima y su cancelación |
 | Front → API_Central | HTTP por la red privada de Railway | El Front añade la `X-API-Key`; el navegador nunca la ve | Panel de monitorización |
@@ -133,7 +133,7 @@ empieza con `ENQ`/`ACK` y termina con `EOT`.
 
 | Tópico | Productor → consumidor | Contenido |
 |---|---|---|
-| `wm-solicitudes` | FO, WS_E (riego manual) → CENTRAL | Petición de riego |
+| `wm-solicitudes` | FO, WS_E (riego manual) → CENTRAL | Petición de riego (la de los FO en claro; la de la WS, cifrada) |
 | `wm-central` | CENTRAL → WS_E, FO | `ORDEN` (cifrada) para los Engines; `NOTIFICACION` y `ESTADO_RED` (en claro) para los operarios |
 | `wm-eventos-ws` | WS_E → CENTRAL | `RIEGO_INICIADO`, `RIEGO_FINALIZADO`… (cifrados) |
 | `wm-telemetria` | WS_E → CENTRAL, FO | Caudal y volumen cada segundo (cifrada) |

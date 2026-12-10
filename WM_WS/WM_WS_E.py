@@ -71,15 +71,17 @@ class Engine:
         return E.REGANDO if self.riego else E.DISPONIBLE
 
     def publicar(self, topic, mensaje):
+        """Publica en Kafka; devuelve True si el mensaje salió."""
         if not self.ws_id:
-            return
+            return False
         payload = {'ws_id': self.ws_id, **mensaje}
-        if topic in (K.TOPIC_EVENTOS_WS, K.TOPIC_TELEMETRIA):
+        # Todo lo que la WS publica va cifrado, también su solicitud de riego manual
+        if topic in (K.TOPIC_EVENTOS_WS, K.TOPIC_TELEMETRIA, K.TOPIC_SOLICITUDES):
             if not self.clave_sesion:
                 log(f"[CRIPTO] Mensaje en {topic} no enviado: estación sin clave de sesión activa")
-                return
+                return False
             payload = K.empaquetar_cifrado(self.ws_id, self.clave_sesion, payload)
-        K.publicar(self.productor, topic, self.ws_id, payload, log)
+        return K.publicar(self.productor, topic, self.ws_id, payload, log)
         
     # -- Conexión con el Monitor (sockets) --------------------------------------
     def bucle_monitor(self):
@@ -304,10 +306,10 @@ class Engine:
                 elif self.salud == E.SALUD_KO:
                     log("[ENGINE] Solicitud denegada: La estación presenta una AVERÍA/FUGA")
                 else:
-                    self.publicar(K.TOPIC_SOLICITUDES, {'order_id': K.nuevo_id('ORD'), 'origen': 'ESTACION',
-                                                        'operator_id': f'{self.ws_id}-LOCAL',
-                                                        'duracion': int(partes[1])})
-                    log(f"[ENGINE] Solicitud de riego manual ({partes[1]} s) enviada a CENTRAL")
+                    if self.publicar(K.TOPIC_SOLICITUDES, {'order_id': K.nuevo_id('ORD'), 'origen': 'ESTACION',
+                                                           'operator_id': f'{self.ws_id}-LOCAL',
+                                                           'duracion': int(partes[1])}):
+                        log(f"[ENGINE] Solicitud de riego manual ({partes[1]} s) enviada a CENTRAL")
             elif cmd == 'e':
                 log(f"[ENGINE] {self.ws_id}: {self.estado()} | salud {self.salud}")
             else:   # Enter vacío o comando desconocido
