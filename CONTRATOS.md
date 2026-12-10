@@ -222,6 +222,32 @@ Entrega: semana del 13/12. Quedan cinco semanas de trabajo.
 
 #### Semana 5 · 7 – 13 dic · Integración y memoria (juntos)
 
+**Reparto final (acordado el 10/12)**
+
+**Iker**
+- [ ] Prueba de punta a punta contra Railway, parte de seguridad: S1–S7 de `DESPLIEGUE.md`
+- [ ] Capturas de S1–S7
+- [ ] Memoria: Registry y certificados, HTTPS (también por el TCP Proxy), AUTH con HMAC, cifrado de sockets y clave del Engine, reset de claves, Front (intermediario con la API Key), Docker de las WS y CI/CD
+- [ ] Memoria: justificación del cifrado (Fernet, HMAC, certificado fijado)
+- [ ] Repasar el código de Àlex (WM_W, API_Central, clima en Central, Kafka cifrado)
+
+**Àlex**
+- [ ] Prueba de punta a punta: B1–B10, W1–W2 y R1–R5 de `DESPLIEGUE.md`
+- [ ] Capturas de B1–B10, W1–W2 y R1–R5
+- [ ] Memoria: WM_W y OpenWeather, API_Central, lógica del clima, Kafka cifrado, auditoría, su parte del Front y despliegue en Railway
+- [ ] Sus prompts en `prompts/prompts.txt` (sección propia)
+- [ ] Repasar el código de Iker (Registry, AUTH, cifrado de sockets, Monitor, Front)
+
+**Juntos**
+- [ ] Portada, componentes y montaje de la memoria (guía de despliegue a partir de `DESPLIEGUE.md`)
+- [ ] Decidir si se borran `WM_Central/panel_web.py` y `panel.html` (panel de la R1 sin uso)
+- [ ] Ensayo completo de la demo en el laboratorio
+- [ ] Repaso cruzado: cada uno explica al otro su parte
+
+Si la prueba encuentra un fallo, quien lo encuentre lo arregla en su rama con su PR.
+
+**Seguimiento de la semana**
+
 - [ ] Despliegue completo: cloud (Railway), lab 1 y lab 2, y ensayo del guion de la demo
   - Cloud desplegado y verificado en Railway (10/12). Falta la prueba completa desde los labs. `DESPLIEGUE.md` con el guion de seguridad (S1–S7), clima (W1–W2) y resiliencia (R1–R5).
 - [X] CI en GitHub Actions (tests y build de las imágenes) y CD de Railway, que espera a que pase el CI
