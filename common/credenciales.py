@@ -36,19 +36,29 @@ def abrir(ruta):
     return conn
 
 def crear(conn, ws_id, ubicacion, huella_cert):
-    """Da de alta una estación y devuelve el token. El token solo existe aquí: en la BD se guarda su hash."""
+    """Da de alta una estación y devuelve el token. El token solo existe aquí: en la BD se guarda su hash.
+    Si la estación existía pero estaba dada de baja (activa=0), permite volver a registrarla con un nuevo token."""
     token = secrets.token_urlsafe(32)
     clave_auth = hashlib.sha256(token.encode()).hexdigest()
     alta_ts = time.strftime('%Y-%m-%d %H:%M:%S')
-    try:
+    fila = conn.execute("SELECT activa FROM credenciales WHERE ws_id = ?", (ws_id,)).fetchone()
+    if fila is not None:
+        if fila[0] == 1:
+            raise YaExiste(ws_id)
         conn.execute(
-            "INSERT INTO credenciales (ws_id, ubicacion, huella_cert, clave_auth, alta_ts) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (ws_id, ubicacion, huella_cert, clave_auth, alta_ts),
+            "UPDATE credenciales SET ubicacion = ?, huella_cert = ?, clave_auth = ?, "
+            "clave_sesion = NULL, activa = 1, alta_ts = ? WHERE ws_id = ?",
+            (ubicacion, huella_cert, clave_auth, alta_ts, ws_id),
         )
         conn.commit()
-    except sqlite3.IntegrityError:
-        raise YaExiste(ws_id)
+        return token
+
+    conn.execute(
+        "INSERT INTO credenciales (ws_id, ubicacion, huella_cert, clave_auth, alta_ts) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (ws_id, ubicacion, huella_cert, clave_auth, alta_ts),
+    )
+    conn.commit()
     return token
 
 

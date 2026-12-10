@@ -46,3 +46,9 @@ def servidor(tmp_path):
 def cert_servidor():
     """Permite a un test fabricar otro certificado (p. ej. uno que NO es el fijado)."""
     return _cert_servidor
+
+@pytest.fixture(autouse=True)
+def auditoria_temporal(tmp_path, monkeypatch):
+    """Ningún test escribe en el auditoria.jsonl real."""
+    from common import auditoria
+    monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(tmp_path / "auditoria.jsonl"))

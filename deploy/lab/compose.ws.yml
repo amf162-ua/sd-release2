@@ -3,7 +3,7 @@
 #   cd deploy/lab
 #   cp .env.example .env               # IP de la EC2 (CENTRAL y Kafka)
 #   docker compose -f compose.ws.yml up -d --build
-#   docker logs -f ws1-monitor         # pantalla del Monitor
+#   docker attach ws1-monitor          # menú del Monitor: 1 registrar, 4 reautenticar (salir: Ctrl+P Ctrl+Q)
 #   docker attach ws1-engine           # menú del Engine (salir sin pararlo: Ctrl+P Ctrl+Q)
 #
 # Para añadir otra estación, copiad el bloque ws2-* cambiando nombres, ID y ubicación.
@@ -18,6 +18,14 @@ x-ws: &ws
   restart: unless-stopped
   env_file: .env
 
+x-monitor: &monitor
+  <<: *ws
+  stdin_open: true                  # menú del Monitor: docker attach wsN-monitor
+  tty: true
+  environment:
+    REGISTRY_URL: https://${REGISTRY_HOST}:${REGISTRY_PORT}
+    CA_REGISTRY: /app/certs/registry.pem
+
 x-engine: &engine
   <<: *ws
   stdin_open: true
@@ -29,18 +37,24 @@ x-engine: &engine
 
 services:
   ws1-monitor:
-    <<: *ws
+    <<: *monitor
     container_name: ws1-monitor
     command: python -u WM_WS/WM_WS_M.py 6000 ${CENTRAL_HOST} ${CENTRAL_PORT} WS_01 Parque de El Palmeral
+    volumes:
+      - ws1-identidad:/app/identidad
+      - ../../certs/registry.pem:/app/certs/registry.pem:ro
   ws1-engine:
     <<: *engine
     container_name: ws1-engine
     command: python -u WM_WS/WM_WS_E.py ${KAFKA_HOST} ${KAFKA_PORT} ws1-monitor 6000
 
   ws2-monitor:
-    <<: *ws
+    <<: *monitor
     container_name: ws2-monitor
     command: python -u WM_WS/WM_WS_M.py 6000 ${CENTRAL_HOST} ${CENTRAL_PORT} WS_02 Jardines de Canalejas
+    volumes:
+      - ws2-identidad:/app/identidad
+      - ../../certs/registry.pem:/app/certs/registry.pem:ro
   ws2-engine:
     <<: *engine
     container_name: ws2-engine
@@ -48,3 +62,5 @@ services:
 
 volumes:
   engine-datos:
+  ws1-identidad:
+  ws2-identidad:

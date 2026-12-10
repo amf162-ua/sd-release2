@@ -9,3 +9,4 @@ prompts
 *.md
 certs/*.key
 **/identidad/
+**/node_modules/

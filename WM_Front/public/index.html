@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WM Central · Panel</title>
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Water Management · CENTRAL</h1>
+      <small id="info-sistema"></small>
+    </div>
+    <small id="conexion">Conectando con API_Central…</small>
+  </header>
+
+  <main>
+    <!-- ===== Estaciones de riego y órdenes de CENTRAL ===== -->
+    <section class="ancha">
+      <h2>Estaciones de riego</h2>
+      <div id="resumen-estados" class="resumen"></div>
+      <div id="estaciones" class="rejilla"></div>
+
+      <div class="ordenes">
+        <label>Destino
+          <select id="destino">
+            <option value="*">Todas las estaciones (*)</option>
+          </select>
+        </label>
+        <label>Duración
+          <input id="duracion" type="number" min="1" max="3600" value="10"> s
+        </label>
+        <button id="btn-regar" class="btn-regar" type="button">Iniciar riego</button>
+        <button id="btn-bloquear" class="btn-bloquear" type="button">Bloquear</button>
+        <button id="btn-activar" class="btn-activar" type="button">Activar</button>
+        <span id="aviso-orden" class="aviso-orden"></span>
+      </div>
+    </section>
+
+    <!-- ===== Operarios y altas (R1) ===== -->
+    <section>
+      <h2>Operarios y altas</h2>
+      <form id="form-operario" class="form-alta">
+        <input id="op-id" placeholder="OP_05" required>
+        <input id="op-nombre" placeholder="Nombre del operario" required>
+        <button type="submit">Alta operario</button>
+      </form>
+      <form id="form-estacion" class="form-alta">
+        <input id="ws-id" placeholder="WS_03" required>
+        <input id="ws-ubi" placeholder="Ubicación" required>
+        <button type="submit">Alta estación</button>
+      </form>
+      <ul id="operarios" class="lista"></ul>
+    </section>
+
+    <!-- ===== Histórico de riegos (R1) ===== -->
+    <section>
+      <h2>Últimos riegos</h2>
+      <div id="riegos"></div>
+    </section>
+
+    <!-- ===== Àlex: clima, alertas, WM_W, errores y auditoría ===== -->
+    <section>
+      <h2>Clima y alertas (WM_W)</h2>
+      <div id="clima"></div>
+    </section>
+
+    <section>
+      <h2>Mensajes de WM_W, errores y consola</h2>
+      <div id="mensajes"></div>
+    </section>
+
+    <section class="ancha">
+      <div class="cabecera-seccion">
+        <h2>Auditoría</h2>
+        <div class="filtro-audit">
+          <input id="audit-fecha" type="date" title="Filtrar por fecha (vacío = últimos 50)">
+          <button id="btn-audit-hoy" type="button">Últimos 50</button>
+        </div>
+      </div>
+      <div id="auditoria"></div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

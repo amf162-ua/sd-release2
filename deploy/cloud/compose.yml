@@ -5,7 +5,7 @@
 #   docker compose up -d --build
 #
 # Puertos que hay que abrir en el Security Group de la EC2:
-#   9092 Kafka · 5000 sockets de CENTRAL · 8080 panel web de CENTRAL
+#   9092 Kafka · 5000 sockets de CENTRAL · 8080 API de CENTRAL · 8443 WM_Registry (HTTPS) · 3000 Front
 
 name: wm-cloud
 
@@ -62,14 +62,44 @@ services:
     depends_on:
       init-topics:
         condition: service_completed_successfully
+    command: python -u WM_Central/WM_Central.py 5000 broker 29092 --db /data/water_management.db
     ports:
-      - "5000:5000"
+      - "5001:5000"
       - "8080:8080"
     environment:
       KAFKA_BROKER: broker:29092
       API_KEY: ${API_KEY:-cambia-esta-clave-secreta}
+      AUDITORIA_PATH: /data/auditoria.jsonl
     volumes:
       - central-data:/data
+
+  registry:
+    build:
+      context: ../..
+      dockerfile: WM_Registry/Dockerfile
+    container_name: wm-registry
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    environment:
+      DB_PATH: /data/water_management.db
+      AUDITORIA_PATH: /data/auditoria.jsonl
+    volumes:
+      - central-data:/data            # MISMO volumen que central: BD y auditoría compartidas
+      - ../../certs:/app/certs:ro     # par de claves del servidor, solo lectura
+  front:
+    build:
+      context: ../..
+      dockerfile: WM_Front/Dockerfile
+    container_name: wm-front
+    restart: unless-stopped
+    depends_on:
+      - central
+    ports:
+      - "3000:3000"
+    environment:
+      API_CENTRAL_URL: http://central:8080          # nombre del servicio en esta red de Docker
+      API_KEY: ${API_KEY:-cambia-esta-clave-secreta}  # la MISMA variable que usa central
 
 volumes:
   central-data:

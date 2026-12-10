@@ -1,0 +1,16 @@
+# Servicio "core" de Railway: WM_Registry + WM_Central + API_Central en un solo contenedor,
+# porque comparten la BD SQLite y Railway no permite compartir volúmenes entre servicios.
+# El volumen /data se crea desde Railway (no se usa la instrucción VOLUME).
+FROM python:3.12-slim
+WORKDIR /app
+ENV TZ=CET-1CEST,M3.5.0,M10.5.0/3 PYTHONUNBUFFERED=1
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY common/ common/
+COPY WM_Registry/ WM_Registry/
+COPY WM_Central/ WM_Central/
+ENV DB_PATH=/data/water_management.db \
+    REGISTRY_TLS=0 REGISTRY_HOST=:: REGISTRY_PORT=8443 \
+    PUERTO_SOCKETS=5000
+EXPOSE 8080 8443 5000
+CMD ["sh", "-c", "python -u WM_Registry/registry.py & exec python -u WM_Central/WM_Central.py"]

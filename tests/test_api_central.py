@@ -117,3 +117,54 @@ def test_api_parametros_invalidos_dan_400_y_clave_incorrecta_401(tmp_path, monke
     code, _, _ = _peticion(f"{base}/weather/WS_01", metodo="PUT",
                            payload={"motivo": "HELADA"}, api_key="otra-clave")
     assert code == 401
+
+
+def test_api_clima_normal_y_error_openweather(tmp_path, monkeypatch):
+    monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(tmp_path / "auditoria.jsonl"))
+    monkeypatch.setenv("API_KEY", "clave-secreta-test")
+    bd = BaseDatos(str(tmp_path / "test.db"))
+    bd.guardar_estacion("WS_01", "Parque X")
+    central = Central(puerto_sockets=0, servidor_kafka="localhost:9092", bd=bd)
+    central.estaciones["WS_01"].conectada = True
+    central.productor = None
+
+    puerto = 18082
+    threading.Thread(target=iniciar_api, args=(central, puerto), daemon=True).start()
+    time.sleep(0.15)
+    base = f"http://127.0.0.1:{puerto}"
+
+    # 1. Clima OK actualiza ciudad y temperatura sin activar alerta
+    code, _, _ = _peticion(
+        f"{base}/weather/WS_01",
+        metodo="PUT",
+        payload={"motivo": "OK", "temperatura": 22.4, "ciudad": "Alicante"},
+        api_key="clave-secreta-test",
+    )
+    assert code == 200
+    _, ws1, _ = _peticion(f"{base}/weather/WS_01")
+    assert ws1["ciudad"] == "Alicante"
+    assert ws1["temperatura"] == 22.4
+    assert ws1["alerta_clima"] is None
+    assert ws1["estado_ws"] == "DISPONIBLE"
+
+    # 2. Caída y recuperación de OpenWeather reflejada en /system
+    code, _, _ = _peticion(
+        f"{base}/weather",
+        metodo="PUT",
+        payload={"disponible": False, "error": "Imposible acceder al clima. Conexión con OpenWeather no disponible."},
+        api_key="clave-secreta-test",
+    )
+    assert code == 200
+    _, sys_info, _ = _peticion(f"{base}/system")
+    assert "OpenWeather no disponible" in sys_info["error_clima"]
+    assert any(m["tipo"] == "ERROR" for m in sys_info["mensajes_clima"])
+
+    code, _, _ = _peticion(
+        f"{base}/weather",
+        metodo="PUT",
+        payload={"disponible": True},
+        api_key="clave-secreta-test",
+    )
+    assert code == 200
+    _, sys_info_ok, _ = _peticion(f"{base}/system")
+    assert sys_info_ok["error_clima"] is None

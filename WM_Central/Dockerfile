@@ -11,4 +11,4 @@ COPY WM_Central/ WM_Central/
 ENV PUERTO_SOCKETS=5000 KAFKA_BROKER=broker:29092 PUERTO_PANEL=8080
 EXPOSE 5000 8080
 VOLUME /data
-CMD python -u WM_Central/WM_Central.py $PUERTO_SOCKETS $KAFKA_BROKER --panel $PUERTO_PANEL --db /data/water_management.db
+CMD ["python", "-u", "WM_Central/WM_Central.py", "5000", "broker", "29092", "--db", "/data/water_management.db"]
