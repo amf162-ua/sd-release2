@@ -51,10 +51,14 @@ class Estacion:
         self.ip = "desconocida"
         self.registrada = False       # tiene credenciales activas en el Registry
         self.clave_sesion = None      # clave Fernet de la sesión actual (None = sin token activo)
+        self.claves_revocadas = False   # reset de claves: fuera de servicio hasta reautenticarse
         self.error_comunicacion = None  # aviso si llegan mensajes de Kafka que no se pueden descifrar
 
     @property
     def estado(self):
+        # Antes que la conexión: tras un reset el Monitor se desconecta a la espera del operador
+        if self.claves_revocadas:
+            return E.FUERA_SERVICIO
         if not self.conectada:
             return E.DESCONECTADA
         if self.salud == E.SALUD_KO:
@@ -73,6 +77,7 @@ class Estacion:
             'estado': self.estado,
             'registrada': self.registrada,
             'token_activo': bool(self.clave_sesion),
+            'claves_revocadas': self.claves_revocadas,
             'caudal': riego.get('caudal', 0.0),
             'volumen': riego.get('volumen', 0.0),
             'segundos': riego.get('segundos', 0),
@@ -504,6 +509,7 @@ class Central:
                 credenciales.guardar_clave_sesion(conn, ws_id, ws.clave_sesion)
             ws.registrada = True
             ws.conectada = True
+            ws.claves_revocadas = False
             ws.error_comunicacion = None
             ws.ip = addr[0]
             ws.salud = campos[3]
@@ -538,6 +544,8 @@ class Central:
             if ws is None:
                 return False, f"La estación {ws_id} no existe"
             self._abortar(ws, E.FIN_BLOQUEO)          # con la clave aún viva: PARAR va cifrado
+            if ws.clave_sesion:                       # sin clave no había nada que revocar
+                ws.claves_revocadas = True
             ws.clave_sesion = None
             with self._credenciales() as conn:
                 credenciales.guardar_clave_sesion(conn, ws_id, None)

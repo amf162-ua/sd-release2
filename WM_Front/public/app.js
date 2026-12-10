@@ -249,7 +249,8 @@ function pintarMensajes(sys) {
       cont.append(el('div', ws.error_comunicacion, 'banner-error'));
     }
     if (ws.estado === 'FUERA_SERVICIO') {
-      const motivo = ws.alerta_clima ? ` (alerta ${ws.alerta_clima})` : '';
+      let motivo = ws.alerta_clima ? ` (alerta ${ws.alerta_clima})` : '';
+      if (ws.claves_revocadas) motivo = ' (claves revocadas: reautenticar desde su Monitor)';
       cont.append(el('div', `${ws.id} no disponible. WS fuera de servicio.${motivo}`, 'banner-aviso'));
     } else if (ws.estado === 'DESCONECTADA') {
       cont.append(el('div', `Imposible conectar con ${ws.id}. WS desconectada.`, 'banner-aviso'));

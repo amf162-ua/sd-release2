@@ -145,7 +145,7 @@ empieza con `ENQ`/`ACK` y termina con `EOT`.
 | `DISPONIBLE` | Verde | Conectada, sana, no bloqueada y sin riego |
 | `REGANDO` | Verde parpadeando | Riego en curso (caudal, volumen, tiempo y operario) |
 | `FUGA` | Rojo | El Engine responde KO (fuga) o no responde (avería) |
-| `FUERA_SERVICIO` | Naranja | Bloqueada por CENTRAL o con alerta de clima (un riego en curso termina con normalidad) |
+| `FUERA_SERVICIO` | Naranja | Bloqueada por CENTRAL, con las claves revocadas o con alerta de clima (un riego en curso termina con normalidad) |
 | `DESCONECTADA` | Gris | El Monitor no está conectado a CENTRAL |
 
 ---

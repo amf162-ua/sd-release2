@@ -170,7 +170,7 @@ docker compose -f compose.fo.yml up -d
 | S1 | Registro en el Registry | Crear una WS nueva (sección 6) → menú `1` | Registrada correctamente y autenticada en CENTRAL. |
 | S2 | Autenticación fallida | Alterar el token local en una WS de prueba y reiniciar su monitor | CENTRAL rechaza la autenticación (`CREDENCIAL_INVALIDA`) y registra el evento en auditoría. |
 | S3 | Tráfico cifrado | Con una WS regando, desde un PC del lab: `docker run --rm apache/kafka:4.3.1 /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server <PROXY_KAFKA_HOST>:<PROXY_KAFKA_PORT> --topic wm-telemetria` (salir con Ctrl+C) | Payload cifrado (`{"ws_id": ..., "cifrado": "..."}`), ilegible sin la clave de sesión. |
-| S4 | Reset de claves | En el panel: Reset claves en WS_01 | Se revoca la clave de sesión; en Monitor, opción `4` para reautenticar y recuperar el estado activo. |
+| S4 | Reset de claves | En el panel: Reset claves en WS_01 | Se revoca la clave de sesión y la WS pasa a `FUERA_SERVICIO` (naranja); en Monitor, opción `4` para reautenticar y recuperar el estado activo. |
 | S5 | Mensajes no descifrables | En Engine: `c` | CENTRAL avisa de mensajes no comprensibles. Pulsar `c` otra vez → se recupera. |
 | S6 | Auditoría | Consultar `/audit` en la API de core o la pestaña de auditoría del panel | Eventos con fecha, actor, IP, acción y descripción. |
 | S7 | Baja en el Registry | En Monitor: `2` | Estación dada de baja; ya no puede autenticarse. |
