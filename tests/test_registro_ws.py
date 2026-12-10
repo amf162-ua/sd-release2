@@ -30,7 +30,7 @@ def test_registry_caido_no_guarda_token(tmp_path, servidor):
 
     mensaje = registro_ws.opcion_registrar("https://127.0.0.1:1", ca, carpeta, "WS_01", "Parque X")
 
-    assert "no disponible" in mensaje
+    assert "WM_Registry no responde" in mensaje
     assert identidad.cargar(carpeta).token is None
 
 

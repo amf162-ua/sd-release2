@@ -10,7 +10,7 @@ from common.registry_cliente import ErrorRegistry
 
 def _explicar(error):
     if error.estado is None:
-        return f"Registry no disponible (¿IP o certificado correctos?): {error}"
+        return f"WM_Registry no responde (¿caído, IP o certificado incorrectos?): {error}"
     return f"El Registry respondió {error.estado}: {error}"
 
 

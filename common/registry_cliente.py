@@ -41,7 +41,7 @@ def _peticion(metodo, url, ca, datos=None, token=None):
             mensaje = str(e)
         raise ErrorRegistry(mensaje, e.code) from e
     except (urllib.error.URLError, TimeoutError) as e:   # sin respuesta: caído, TLS, timeout
-        raise ErrorRegistry(f"Registry no disponible: {e}") from e
+        raise ErrorRegistry(f"sin conexión: {e}") from e
 
 
 def registrar(url, ca, ws_id, ubicacion, certificado_pem):

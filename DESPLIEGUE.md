@@ -78,7 +78,7 @@ Escribe los hosts tal cual (`shuttle.proxy.rlwy.net`), sin `http://` ni corchete
 
 ### 2.1 bis. Certificado del Registry
 
-Crea `sd-release2/certs/registry.pem` y pega dentro el certificado que mostró el log de `core` (paso 1.1). Es el certificado que el Monitor **fija**: si no coincide con el del Registry, el registro falla con *Registry no disponible*, que es justo la protección contra un Registry falso. Este fichero ya no está en Git: cada despliegue tiene el suyo.
+Crea `sd-release2/certs/registry.pem` y pega dentro el certificado que mostró el log de `core` (paso 1.1). Es el certificado que el Monitor **fija**: si no coincide con el del Registry, el registro falla con *WM_Registry no responde*, que es justo la protección contra un Registry falso. Este fichero ya no está en Git: cada despliegue tiene el suyo.
 
 ### 2.2. Construir y arrancar
 
@@ -181,7 +181,7 @@ docker compose -f compose.fo.yml up -d
 
 ### 5.4. Resiliencia (caídas abruptas)
 
-`docker stop` y `Ctrl+C` simulan caídas abruptas. En Railway, el Registry y CENTRAL van en el mismo contenedor (`core`): si cualquiera de los dos cae, el contenedor se reinicia entero, así que su caída se prueba con R4.
+`docker stop` y `Ctrl+C` simulan caídas abruptas. En Railway, el Registry y CENTRAL van en el mismo contenedor (`core`), pero sus caídas son independientes (`deploy/cloud/arranque_core.sh`): si cae el Registry, un vigilante lo vuelve a arrancar a los `REGISTRY_REINICIO` segundos (20 por defecto) y CENTRAL sigue en marcha (R6). Si cae CENTRAL, el contenedor termina y Railway lo reinicia entero (R4). API_Central es un hilo del proceso de CENTRAL, así que cae con ella.
 
 | # | Qué cae | Qué hacer | Qué se ve | Al volver |
 |---|---|---|---|---|
@@ -190,6 +190,7 @@ docker compose -f compose.fo.yml up -d
 | R3 | Operario | `fo1` pide 20 s y se pulsa `Ctrl+C` | El riego sigue en el panel. | `docker start -ai fo1` → `RESULTADO DE UN SERVICIO ANTERIOR`. |
 | R4 | CENTRAL (core) | Reiniciar/detener `core` en Railway | Panel: API_Central no disponible; Monitor: Imposible conectar con WM_Central. | Al volver `core`, las WS se reautentican con clave nueva. |
 | R5 | Kafka | Reiniciar/detener `kafka` en Railway | Avisos de conexión perdida con el broker. | Al volver Kafka, se restablece el flujo sin reiniciar los clientes. |
+| R6 | WM_Registry | Durante un riego: `railway ssh --service core` y dentro `kill $(cat /tmp/registry.pid)` | Log de core: *WM_Registry ha caído… CENTRAL sigue en marcha*. El riego continúa y el panel sigue funcionando; en el Monitor, `1` o `2` → *WM_Registry no responde*. | A los 20 s, *Reiniciando WM_Registry*: el registro vuelve a funcionar sin reiniciar nada más. |
 
 ## 6. Añadir instancias sobre la marcha
 
@@ -238,7 +239,7 @@ docker rm -f ws3-monitor ws3-engine fo3
 | Monitor: *El Registry respondió 409* al registrar | Esa estación ya está dada de alta (activa) con otro token, que este Monitor no tiene. Usa otro ID de estación, o da de baja la original desde el Monitor que tenga su token. |
 | Monitor: *El Registry respondió 401* al dar de baja | El token guardado no es el del Registry (otra BD). Limpia `/app/identidad/*` y vuelve a registrar con la opción `1`. |
 | Monitor: CENTRAL rechazó la autenticación: `WS_NO_REGISTRADA` | La estación no está registrada en la BD actual de core: utiliza la opción `1` del menú del Monitor. |
-| Monitor: *Registry no disponible* | `certs/registry.pem` no es el que muestra el log de `core`, o `REGISTRY_URL` mal escrita. Volver a copiar el certificado (paso 2.1 bis) |
+| Monitor: *WM_Registry no responde* | El Registry está caído (ver R6), `certs/registry.pem` no es el que muestra el log de `core`, o `REGISTRY_URL` mal escrita. Volver a copiar el certificado (paso 2.1 bis) |
 | Monitor: *La URL del Registry debe ser https://* | `REGISTRY_URL` empieza por `http://`: cambiarla a `https://` |
 | Las estaciones no conectan con Central o Kafka | Verifica los TCP Proxies en `deploy/lab/.env` y ejecuta de nuevo `docker compose … up -d`. |
 

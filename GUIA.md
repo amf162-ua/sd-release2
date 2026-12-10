@@ -154,6 +154,7 @@ En resumen:
 | Engine | Pérdida de conexión o timeout de salud (≤ 3 s). | Estado de avería/fuga; CENTRAL cierra el riego con la telemetría disponible. | Envía el estado final guardado con motivo `AVERIA` si quedó interrumpido. |
 | FO | — | El riego continúa. | Recupera notificaciones/resúmenes pendientes de su grupo. |
 | CENTRAL | Socket / falta de estado de red. | No se admiten nuevas solicitudes. | Recarga BD, concilia riegos y reautentica estaciones. |
+| WM_Registry | El Monitor no obtiene respuesta al registrar o dar de baja. | Solo se pierde el alta/baja: CENTRAL, los riegos y el panel siguen (va en el contenedor de `core`, pero con su propio vigilante). | El vigilante lo rearranca solo a los 20 s. |
 | Kafka | Reintentos periódicos. | Avisos de conexión perdida sin romper los procesos. | Retoma publicación y consumo al reconectar. |
 
 ## 9. Preguntas que nos pueden hacer
