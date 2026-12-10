@@ -107,15 +107,17 @@ La IP de una WS sale del socket (`addr`). Los FO añaden su IP al campo `ip` de 
 
 ## 6. Puertos y variables
 
-| Servicio | Puerto | Dónde |
+| Servicio | Puerto interno | En Railway |
 |---|---|---|
-| Central (sockets) | 5000 | cloud |
-| API_Central | 8080 | cloud |
-| Registry (HTTPS) | 8443 | cloud |
-| Front (Node) | 3000 | cloud |
-| Kafka | 9092 | cloud |
+| Central (sockets) | 5000 | TCP Proxy (host:puerto propio) |
+| API_Central | 8080 | Dominio público HTTPS de `core`; red privada `core.railway.internal:8080` |
+| Registry (HTTPS) | 8443 | TCP Proxy (el TLS lo hace el propio Registry) |
+| Front (Node) | 3000 en local, `PORT` (8080) en Railway | Dominio público HTTPS de `front` |
+| Kafka | 9092 interno, 9094 externo | Red privada `kafka.railway.internal:9092`; TCP Proxy del 9094 para los labs |
 
-Variables: `API_KEY`, `OPENWEATHER_KEY`, `REGISTRY_URL`, `CA_REGISTRY` (ruta del `.pem`), `KAFKA_BROKER`.
+En los labs, los hosts y puertos públicos de Railway van en `deploy/lab/.env` (ver `DESPLIEGUE.md`).
+
+Variables: `API_KEY`, `OPENWEATHER_KEY`, `API_CENTRAL_URL`, `REGISTRY_URL` (siempre `https://`), `CA_REGISTRY` (ruta del `.pem`), `KAFKA_BROKER`.
 
 ## 7. Reparto de tareas
 
@@ -149,7 +151,7 @@ Entrega: semana del 13/12. Quedan cinco semanas de trabajo.
 - [X] Etiquetar la R1 (`git tag release1`) y crear las dos ramas
 - [X] Escribir `common/cripto.py` con su test (ida y vuelta, clave incorrecta, mensaje manipulado)
 - [X] Pedir la API key de OpenWeather (tarda en activarse)
-- [X] Comprobar que podéis lanzar el Learner Lab de AWS y reabrir los puertos 5000, 8080, 8443, 9092, 3000
+- [X] Comprobar que podéis lanzar el Learner Lab de AWS y reabrir los puertos 5000, 8080, 8443, 9092, 3000 (al final se desplegó en Railway)
 
 **Iker**
 - [X] Tabla `credenciales` y su acceso en `common/credenciales.py` (`abrir`, `crear`, `obtener`, `listar`, `dar_de_baja`, `verificar_token`, `actualizar_ubicacion`)
@@ -201,25 +203,25 @@ Entrega: semana del 13/12. Quedan cinco semanas de trabajo.
   - `REGISTRO`, `BAJA` y `AUTH_KO` en el Registry; `AUTH_OK`/`AUTH_KO`, `ERROR` (ESTADO no descifrable) y `CLAVES_RESET` en Central.
 - [X] Front (Node): estructura y sección de WS
   - `WM_Front/`: Express sirve `public/` y hace de intermediario con API_Central (añade la `X-API-Key`; solo deja pasar los GET y `PUT /ws/{id}`). Estaciones con estado, registrada, token activo y botones Bloquear/Activar/Reset claves; operarios. Dockerfile y servicio `front` en `deploy/cloud/compose.yml` (puerto 3000).
-  - Pendiente: orden a **todas** las WS, **iniciar riego** desde Central y **alta de operario** (estaban en el panel de la R1; la API ya lo admite, falta en el Front y en la lista blanca de `server.js`).
+  - Hecho después por Àlex (10/12): orden a **todas** las WS, **iniciar riego** desde Central y **altas** (estaban en el panel de la R1), con `POST` en la lista blanca de `server.js`.
 - [X] Despliegue: Registry en cloud, `compose.ws.yml` actualizado (lab 2)
-  - Monitor con menú (`stdin_open`/`tty`), volumen de identidad por WS y `registry.pem` montado. Probado en local; falta probarlo en AWS y en el lab (semana 5). Guía en `DESPLIEGUE.md`.
+  - Monitor con menú (`stdin_open`/`tty`), volumen de identidad por WS y `registry.pem` montado. Probado en local. El cloud pasó de AWS a **Railway** (10/12): el Registry va en el servicio `core` y se publica con un TCP Proxy; genera su certificado en el volumen y sirve HTTPS propio. Guía en `DESPLIEGUE.md`.
 
 **Àlex**
-- [ ] Front (Node): sección de clima, alertas, mensajes de WM_W y errores
-  - Los huecos ya están en `WM_Front/public/index.html` (`#clima`, `#mensajes`, `#auditoria`); en `app.js` basta con escribir las funciones de pintado y añadirlas a `TAREAS`.
-- [ ] Llamadas a `auditoria.registrar` en alertas, riegos y fugas; `GET /auditoria`
-  - Hecho: alertas (`ALERTA_CLIMA`, `ALERTA_CANCELADA`), `ERROR` de Kafka y `GET /audit`. Falta `RIEGO_INICIADO`, `RIEGO_FINALIZADO`, `FUGA` y `FUGA_RESUELTA`.
-- [ ] Despliegue: Front y API en cloud, `compose.fo.yml` y WM_W en lab 1
+- [X] Front (Node): sección de clima, alertas, mensajes de WM_W y errores
+- [X] Llamadas a `auditoria.registrar` en alertas, riegos y fugas; `GET /audit`
+- [X] Despliegue: Front y API en cloud, `compose.fo.yml` y WM_W en lab 1
+  - Cloud en **Railway**: servicios `core` (`Dockerfile.railway`: Registry + CENTRAL + API, volumen `/data`), `kafka` (`apache/kafka:4.3.1`) y `front`. El Front llama a la API por la red privada (`core.railway.internal`).
 - [ ] Si sobra tiempo: SSL/TLS en Kafka (opcional del enunciado)
 
 **Hito:** todo funciona por separado desplegado en su sitio.
 
 #### Semana 5 · 7 – 13 dic · Integración y memoria (juntos)
 
-- [ ] Despliegue completo: cloud (AWS), lab 1 y lab 2, y ensayo del guion de la demo
-  - `DESPLIEGUE.md` actualizado para la R2 (7/12), con el guion de seguridad (S1–S7) y clima (W1–W2).
-- [ ] Volver a registrar una WS tras darla de baja (hoy el Registry responde 409)
+- [ ] Despliegue completo: cloud (Railway), lab 1 y lab 2, y ensayo del guion de la demo
+  - Cloud desplegado y verificado en Railway (10/12). Falta la prueba completa desde los labs. `DESPLIEGUE.md` con el guion de seguridad (S1–S7), clima (W1–W2) y resiliencia (R1–R5).
+- [X] CI en GitHub Actions (tests y build de las imágenes) y CD de Railway, que espera a que pase el CI
+- [X] Volver a registrar una WS tras darla de baja (`credenciales.crear` reactiva la fila con un token nuevo)
 - [ ] Probar los escenarios: registro, auth fallida, reset de claves, alerta de clima con riego en curso, cambio de ciudad en caliente
 - [ ] Capturas del sistema integrado
 - [ ] Memoria: portada, componentes, código, guía de despliegue, justificación del cifrado, capturas y prompts (cada uno redacta su funcionalidad desde la semana 4)

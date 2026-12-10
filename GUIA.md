@@ -85,7 +85,7 @@ Está implementado en `common/kafka_utils.py`.
 
 ### CENTRAL
 
-Deduce el estado de cada estación a partir de hechos (conectada, salud, bloqueada, riego), protege el estado compartido con `RLock`, garantiza idempotencia al registrar riegos mediante `order_id` y guarda configuración, histórico y auditoría en SQLite.
+Deduce el estado de cada estación a partir de hechos (conectada, salud, bloqueada, riego), protege el estado compartido con `RLock`, garantiza idempotencia al registrar riegos mediante `order_id` y guarda configuración e histórico en SQLite, y la auditoría en `/data/auditoria.jsonl` (JSON Lines).
 
 ### Monitor
 
