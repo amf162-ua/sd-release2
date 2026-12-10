@@ -72,6 +72,7 @@ def test_central_ignora_mensajes_en_claro_y_registra_error(tmp_path, monkeypatch
     ws = central.estaciones["WS_01"]
     ws.conectada = True
     ws.clave_sesion = generar_clave()
+    ws.ip = "10.1.2.3"
     ws.riego = {"order_id": "ORD-1", "operator_id": "OP_01", "duracion": 10, "caudal": 12.0}
 
     # Telemetría inyectada en claro -> se descarta, no altera caudal y registra ERROR
@@ -83,6 +84,7 @@ def test_central_ignora_mensajes_en_claro_y_registra_error(tmp_path, monkeypatch
     eventos = auditoria.leer_ultimos(10)
     assert len(eventos) == 1
     assert eventos[0]["accion"] == "ERROR"
+    assert eventos[0]["ip"] == "10.1.2.3"
 
 
 def test_engine_ignora_orden_en_claro_o_clave_incorrecta(monkeypatch):

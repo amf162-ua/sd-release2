@@ -13,6 +13,7 @@ Hilos que se ejecutan en paralelo:
 import argparse
 import os
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -117,10 +118,16 @@ class Central:
         # Punto 1 de la mecánica: al arrancar se cargan las WS de la BD como DESCONECTADAS
         self.estaciones = {e['id']: Estacion(e['id'], e['ubicacion'], e['bloqueada'])
                            for e in bd.estaciones()}
+        self._sincronizar_registro()
+
+    def _sincronizar_registro(self):
+        """Pone al día qué WS están registradas. Las altas y bajas las hace WM_Registry, otro
+        proceso: CENTRAL solo se entera releyendo la tabla credenciales que comparten."""
         with self._credenciales() as conn:
-            for fila in credenciales.listar(conn):
-                if fila['activa'] and fila['ws_id'] in self.estaciones:
-                    self.estaciones[fila['ws_id']].registrada = True
+            activas = {f['ws_id'] for f in credenciales.listar(conn) if f['activa']}
+        with self.lock:
+            for ws in self.estaciones.values():
+                ws.registrada = ws.id in activas
 
     def _credenciales(self):
         """Conexión nueva a la tabla credenciales (compartida con WM_Registry). Úsese con 'with'."""
@@ -348,7 +355,7 @@ class Central:
             if ws.error_comunicacion != aviso:
                 ws.error_comunicacion = aviso
                 self.log(f"[CRIPTO] {aviso}")
-                auditoria.registrar(ws_id or "DESCONOCIDO", "kafka", "ERROR", aviso, topic=topic)
+                auditoria.registrar(ws_id, ws.ip, "ERROR", aviso, ws_id=ws_id, topic=topic)
             return None
 
     def _solicitud_kafka(self, msg):
@@ -406,6 +413,10 @@ class Central:
         """Publica cada 2 s el estado de todas las WS y los últimos riegos para los operarios."""
         while True:
             time.sleep(2)
+            try:
+                self._sincronizar_registro()
+            except sqlite3.Error as e:      # BD ocupada: se reintenta en la siguiente vuelta
+                self.log(f"[BD] No se ha podido leer el registro de estaciones: {e}")
             with self.lock:
                 ahora = time.monotonic()
                 for ws in self.estaciones.values():
