@@ -11,7 +11,7 @@ name: wm-cloud
 
 services:
   broker:
-    image: apache/kafka:3.9.0
+    image: apache/kafka:4.3.1
     hostname: broker
     container_name: broker
     restart: unless-stopped
@@ -41,7 +41,7 @@ services:
 
   # Crea los tópicos del sistema una vez que el broker está sano y termina
   init-topics:
-    image: apache/kafka:3.9.0
+    image: apache/kafka:4.3.1
     depends_on:
       broker:
         condition: service_healthy
