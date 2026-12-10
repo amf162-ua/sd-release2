@@ -1,40 +1,102 @@
 PROMPTS DE IA UTILIZADOS - WATER MANAGEMENT (SISTEMAS DISTRIBUIDOS 26/27)
 Àlex Morell Far · Iker Roig Mengual
-Herramientas: Claude Code y Gemini.
+Herramientas: Claude y Gemini.
+==============================================================================
+RELEASE 2 · Prompts de Iker (Claude)
+==============================================================================
 
-- Esta es la carpeta de mi proyecto y este es el enunciado de la práctica que tengo que hacer. Me gustaría que me ayudaras a estructurarlo y limpiarlo debidamente.
+--- Planificación y reparto ---
 
-- Dime los pasos que tengo que seguir para poder probarlo yo todo.
+- Ya hemos terminado la práctica 1 y vamos a empezar la release 2. Te paso el punto de partida (los enunciados). El trabajo es en pareja.
 
-- Que tipos de tópicos hay, porque me recomiendas el dinámico, hay alguna mejor opción para lo que nos pide la práctica y para el correcto funcionamiento de nuestra aplicación
+- Quiero que nos dividas el trabajo proporcionalmente, y de forma que dependamos lo mínimo uno del otro. Pero queremos tocar los dos un poco de todo, para así aprender.
 
-- Me has sugerido 6 topics y antes lo hacía con 4; el profesor dijo que con 4 es suficiente. Dame una justificación o el motivo por el que me sugieres esos 6 y por qué no lo podría hacer con 4.
+- Ayúdanos con lo que tenemos que hacer juntos (cifrado, credenciales, identificación de las WS, auditoría). A ver si lo podemos cerrar ahora.
 
-- Es un trabajo en pareja, y mi compañero estaba mirando lo de los tópics, y ha credo el request, responde, telemetry y events, nos harían falta más para la correcta implementación y funcionamiento 
-  de la aplicación, basándonos en el enunciado ya que es como lo debemos tener para la correcta evaluación del profesor
+- Quiero que en el CONTRATOS nos pongas las tareas divididas entre Iker y Àlex y el plan semanal de cada uno, para guiarnos y tenerlo más organizado.
 
-- Como podría hacer para no tener código duplicado.
+- Revisa por dónde vamos de la planificación y qué me queda, y márcalo en CONTRATOS.
 
-- Quiero que haya un estado de avería cuando el engine está parado, roto o no funciona, y que cuando se pone a KO salga fuga. No implementes código, solo explícamelo.
+--- Git y entorno ---
 
-- Como aboradmos el operator, esta es la información del enunciado, ayúdame a plantearme como hacerlo poco a poco y siempre siguiendo el enunciado que nos proporciona el profesor.
+- ¿Qué es el .gitattributes, cómo funciona y cómo lo hago? Lo quiero hacer yo.
 
-- Ya lo tenemos todo funcionando en local, como lo hacemos ahora para estructurar el código y prepararlo para el despliegue.
+- Mi compañero ha subido sus cambios a main y he hecho el merge: revisa que todo esté funcionando bien y correcto.
 
-- ¿Cómo se levantan los contenedores, desde dónde? ¿Están en internet? Explícame cómo funciona eso.
+- Al hacer el merge con main hay un conflicto, resuélvelo y explícame qué pasaba.
 
-- Ahora quiero que me guíes paso a paso para hacer el despliegue de simulación en casa: cómo ver las pantallas y hacer pruebas de todas las funcionalidades para comprobar que todo funciona correctamente.
+--- Cifrado (common/cripto.py) y tests ---
 
-- Esta es la guía de corrección de lo que se nos va a evaluar: revísala. ¿Nos funciona todo?
+- No sabemos cómo empezar o abordar lo del cripto.
 
-- Quiero que revises el código y me digas qué requisitos cumple y cuáles no, para ver en qué falla y qué podría modificar. No quiero que cambies ni implementes nada.
+- Ayúdame y guíame con los tests: no sé cómo hacerlo, nunca he trabajado ni visto nada así.
 
-- Porque me has propuesto estos cambios, que es lo que realmente hace que no funcione cada cosa.
+- Para el test del mensaje manipulado, ¿cómo altero el token? ¿Con un bucle o algo?
 
-- ¿Qué es el paso 3? Porque debería cambiar eso y como lo hago.
+- ¿Cómo abordo el método descifrar? Revisa lo que he hecho y corrígeme lo que no tenga bien.
 
-- Estamos en la universidad probando con los PCs de aquí y, al iniciar AWS, da error al establecer la conexión SSH con la instancia. Porque no me funciona, que debo revisar.
+--- Credenciales y WM_Registry ---
 
-- Revisa DESPLIEGUE.md y GUIA.md muy detenidamente. Quiero una guía de despliegue clara y concisa, y que la otra guía nos sirva a mi compañero y a mí para entender todo el funcionamiento del proyecto, con justificaciones claras y sin que sea un archivo infinito.
+- Para guardar las credenciales lo haremos en common, ¿es lo que mejor se ajusta a nuestro proyecto?
 
-- ¿Qué es esto del CI/CD?
+- No sé por dónde empezar con credenciales: guíame y explícame paso a paso.
+
+- Explícame paso a paso qué hacen las funciones verificar_token, actualizar_ubicacion y el PUT/DELETE del Registry.
+
+- Revisa el Registry, creo que no lo tengo del todo correcto, ayúdame a corregirlo. ¿Cómo serían los tests que faltan?
+
+- Para el certificado del Registry queremos un script aparte, o la forma que sea más segura y correcta. ¿La carpeta certs va en la raíz o dentro de WM_Registry? ¿Qué tiene que hacer el .key y cómo lo hago?
+
+- Mi compañero ha cambiado las rutas de la API y dice que la práctica pide que cada entidad tenga su ruta. Que tengo que modificar y como debo hacerlo?
+
+--- Monitor (registro, identidad y menú) ---
+
+- Empezamos con el Monitor, y cuando tengamos todo hacemos el merge, ¿no?
+
+- Dame los tests del cliente del Registry y explícamelos detalladamente.
+
+- ¿Qué tengo que añadir al .gitignore y al .dockerignore para no subir la identidad de las estaciones?
+
+- En el test de identidad me sale un skipped, ¿por qué?
+
+- Me gusta cómo planteas el menú del Monitor separando la lógica del input(); prepáralo y yo lo reviso.
+
+--- Autenticación y cifrado entre Monitor, Central y Engine ---
+
+- Para lo siguiente no lo hagas tú directamente: ve dándome los códigos y explicándome los ficheros y las funciones para que me entere más.
+
+- Explícame el reto-respuesta HMAC y por qué el token nunca viaja.
+
+- Dime qué tiene que revisar o cambiar Àlex en Kafka para que todo funcione correctamente. ¿Está eso en CONTRATOS? Revísalo.
+
+- Implementemos el reset de claves: Central revoca la clave y el Monitor ofrece "Reautenticar". Revisa lo que he cambiado.
+
+- Auditoría en el Registry: revisa lo que he hecho.
+
+--- Docker, Front y despliegue ---
+
+- Haz una revisión general del repositorio y organiza lo que me queda por hacer.
+
+- Vamos con el Dockerfile del Registry y los composes. Revísalo y corrige lo que esté mal.
+
+- ¿Para probar el Registry en Docker necesito tener AWS en marcha? ¿Qué tengo que hacer para probarlo en local?
+
+- Empecemos a montar el Front (Node + Express).
+
+- Dime los comandos para poner todo en funcionamiento en local.
+
+- Creo que algo está fallando: el Front sale vacío y se queda en "Conectando con API_Central".
+
+- Actualiza el DESPLIEGUE con lo que tenemos hasta el momento, y el CONTRATOS con lo que está hecho.
+
+--- Migración a Railway ---
+
+- Revisa el repositorio, en teoría Àlex ha terminado.
+
+- Lo vamos a hacer con Railway. ¿Cómo propones solucionar todos los fallos que has encontrado?
+
+- Àlex me ha pasado el .env de Railway (el Registry va por http). Revísalo, soluciónalo y dime todo lo que has hecho y por qué.
+
+- Si hemos cambiado de AWS a Railway, el CI que tenemos no está funcionando realmente, ¿no? Vamos a hacerlo bien.
+
+- ¿El DESPLIEGUE.md es correcto? Actualiza la documentación que esté desfasada.
