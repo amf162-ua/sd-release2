@@ -100,3 +100,47 @@ RELEASE 2 · Prompts de Iker (Claude)
 - Si hemos cambiado de AWS a Railway, el CI que tenemos no está funcionando realmente, ¿no? Vamos a hacerlo bien.
 
 - ¿El DESPLIEGUE.md es correcto? Actualiza la documentación que esté desfasada.
+
+==============================================================================
+RELEASE 2 · Prompts de Àlex (Gemini)
+==============================================================================
+
+--- Servicio meteorológico (WM_W) y lógica del clima ---
+
+- Vamos a empezar con WM_W y la parte del clima en CENTRAL. Explícame cómo planteamos la consulta periódica a OpenWeather y el envío por HTTP a API_Central con X-API-Key.
+
+- Necesito que las ciudades de cada estación se lean de un fichero en cada ciclo para poder cambiar la ubicación en caliente sin reiniciar WM_W. ¿Cómo lo estructuro?
+
+- Si la temperatura baja de 2 °C mientras una estación está regando, CENTRAL tiene que cortar el riego activo por Kafka, bloquear nuevos riegos y dejarlo registrado en auditoría. Revisa mi lógica y dime si falta algún caso límite.
+
+- Cuando reiniciamos CENTRAL en Railway se pierde el último estado del clima hasta que cambia la temperatura. Haz que WM_W reenvíe la temperatura en cada consulta aunque no haya cambiado.
+
+--- API_Central y auditoría ---
+
+- Vamos a montar las rutas de API_Central en Flask (/estado, /clima, /riegos, /estaciones/{ws_id}/estado y /auditoria) protegiendo las operaciones con la cabecera X-API-Key.
+
+- Diseñemos la tabla auditoria en SQLite compartida con WM_Registry y CENTRAL. ¿Qué campos necesitamos guardar (actor, IP, acción, descripción, timestamp) y cómo filtramos en GET /auditoria?
+
+- Revisa cómo estamos registrando los eventos de seguridad y operación (AUTH_OK, AUTH_KO, CLAVES_RESET, ALERTA_CLIMA, RIEGO_MANUAL) para que no falte ningún caso.
+
+--- Mensajería cifrada en Kafka ---
+
+- Como Kafka va sin TLS, todo el contenido sensible entre CENTRAL y el Engine tiene que ir cifrado con Fernet usando la clave de sesión de cada estación. Explícame cómo pasar la clave desde el Monitor al Engine y cómo gestionar el descifrado.
+
+- ¿Qué pasa si llega por Kafka un mensaje alterado o cifrado con una clave revocada tras un reset? Ayúdame a controlarlo para que se descarte y quede anotado en auditoría.
+
+--- Panel web (WM_Front) ---
+
+- Vamos a añadir al panel web de Node/Express la parte de meteorología, alertas climáticas y la tabla de auditoría pasándolo todo por el proxy /api sin exponer la API Key en el navegador.
+
+- Haz que el panel muestre la temperatura y ciudad de cada estación, bloquee visualmente el botón de regar cuando haya alerta por frío y permita filtrar el histórico de auditoría.
+
+--- Despliegue híbrido en Railway y pruebas ---
+
+- Vamos a migrar el despliegue de la nube a Railway usando un volumen persistente /data para SQLite y /data/certs, y TCP Proxy para CENTRAL, WM_Registry y Kafka. ¿Cómo configuramos los servicios core y front?
+
+- No me aparecen los repositorios al darle a Connect Repo en Railway porque inicié sesión con Google en vez de GitHub. ¿Cómo vinculo las cuentas sin borrar los servicios que ya tenemos?
+
+- Al registrar WS_01 desde mi PC por HTTPS contra Railway me da error 409 porque ya estaba registrada de antes y borré la carpeta local de identidad. ¿Cómo limpio el registro viejo y la vuelvo a dar de alta?
+
+- Dame los comandos para dejar limpios los contenedores locales y la base de datos de Railway antes de ir al laboratorio, y qué archivos (.env y registry.pem) tengo que llevarme.
