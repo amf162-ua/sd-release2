@@ -87,7 +87,6 @@ class OficinaClima:
         self.ciudades = {}          # {ws_id: ciudad}
         self.ultimos_datos = {}     # {ws_id: {'ciudad', 'temp', 'estado', 'descripcion'}}
         self.alertas_activas = {}   # {ws_id: 'LLUVIA' | 'HELADA'}
-        self._ultimo_clima_enviado = {}  # {ws_id: (ciudad, temp, estado)}
         self._openweather_caido = False
         self._ultima_modificacion = 0.0
 
@@ -170,7 +169,11 @@ class OficinaClima:
             print(f"  La estación {ws_id} no estaba configurada.")
 
     def _notificar_central(self, ws_id, info):
-        """Comunica alertas y cancelaciones a API_Central mediante /weather/{ws_id}."""
+        """Comunica el clima a API_Central mediante /weather/{ws_id}.
+
+        Se envía en cada consulta aunque no haya cambiado: CENTRAL lo guarda en memoria, así que
+        tras un reinicio suyo (o un envío perdido) vuelve a tener el dato en la siguiente vuelta.
+        Repetirlo no tiene efectos: CENTRAL solo avisa y audita cuando el estado cambia."""
         estado = info["estado"]
         previo = self.alertas_activas.get(ws_id)
 
@@ -179,7 +182,6 @@ class OficinaClima:
                 log(f"[CLIMA] ALERTA en {ws_id} ({info['ciudad']}): {estado} "
                     f"({info['temp']} °C, {info['descripcion']})")
             self.alertas_activas[ws_id] = estado
-            self._ultimo_clima_enviado[ws_id] = (info["ciudad"], info["temp"], estado)
             if self.url_central:
                 self._enviar_http("PUT", f"{self.url_central}/weather/{ws_id}", {
                     "motivo": estado,
@@ -187,25 +189,21 @@ class OficinaClima:
                     "ciudad": info["ciudad"],
                 })
         else:
-            clave_actual = (info["ciudad"], info["temp"], "OK")
             if previo is not None:
                 log(f"[CLIMA] ALERTA CANCELADA en {ws_id} ({info['ciudad']}): "
                     f"clima favorable ({info['temp']} °C, {info['descripcion']})")
                 del self.alertas_activas[ws_id]
-                self._ultimo_clima_enviado[ws_id] = clave_actual
                 if self.url_central:
                     self._enviar_http("DELETE", f"{self.url_central}/weather/{ws_id}", {
                         "temperatura": info["temp"],
                         "ciudad": info["ciudad"],
                     })
-            elif self._ultimo_clima_enviado.get(ws_id) != clave_actual:
-                self._ultimo_clima_enviado[ws_id] = clave_actual
-                if self.url_central:
-                    self._enviar_http("PUT", f"{self.url_central}/weather/{ws_id}", {
-                        "motivo": "OK",
-                        "temperatura": info["temp"],
-                        "ciudad": info["ciudad"],
-                    })
+            elif self.url_central:
+                self._enviar_http("PUT", f"{self.url_central}/weather/{ws_id}", {
+                    "motivo": "OK",
+                    "temperatura": info["temp"],
+                    "ciudad": info["ciudad"],
+                })
 
     def _reportar_estado_openweather(self, disponible, error=None):
         if not self.url_central:
@@ -263,7 +261,7 @@ class OficinaClima:
                 if hubo_exito and self._openweather_caido:
                     self._openweather_caido = False
                     self._reportar_estado_openweather(True)
-                elif not hubo_exito and error_conexion and not self._openweather_caido:
+                elif not hubo_exito and error_conexion:    # en cada vuelta, por si CENTRAL se reinicia
                     self._openweather_caido = True
                     self._reportar_estado_openweather(False, error_conexion)
 
