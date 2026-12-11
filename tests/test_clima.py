@@ -90,33 +90,6 @@ def test_oficina_clima_notifica_alerta_y_cancelacion(tmp_path):
     assert llamadas_http[1][1].endswith("/weather/WS_01")
 
 
-def test_oficina_clima_reporta_ok_sin_repetir_si_no_cambia(tmp_path):
-    fichero_ciudades = tmp_path / "ciudades.txt"
-    fichero_ciudades.write_text("WS_01 Alicante\n", encoding="utf-8")
-
-    with patch.object(WM_W.threading.Thread, "start"):
-        oficina = WM_W.OficinaClima(
-            api_key="fake-key",
-            url_central="http://localhost:8080",
-            fichero_ciudades=str(fichero_ciudades),
-        )
-
-    llamadas_http = []
-    oficina._enviar_http = lambda metodo, url, payload=None: llamadas_http.append((metodo, url, payload))
-
-    info = {"ciudad": "Alicante", "temp": 21.0, "estado": "OK", "descripcion": "despejado"}
-    oficina._notificar_central("WS_01", info)
-    oficina._notificar_central("WS_01", info)
-    assert len(llamadas_http) == 1
-    assert llamadas_http[0] == ("PUT", "http://localhost:8080/weather/WS_01", {
-        "motivo": "OK", "temperatura": 21.0, "ciudad": "Alicante"
-    })
-
-    # Si cambia la temperatura, vuelve a notificar
-    oficina._notificar_central("WS_01", {"ciudad": "Alicante", "temp": 22.0, "estado": "OK", "descripcion": "despejado"})
-    assert len(llamadas_http) == 2
-
-
 def test_riego_en_curso_termina_normal_y_luego_pasa_a_fuera_servicio(tmp_path, monkeypatch):
     monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(tmp_path / "auditoria.jsonl"))
     bd = BaseDatos(str(tmp_path / "test.db"))
@@ -217,3 +190,40 @@ def test_alerta_clima_no_persiste_como_bloqueo_manual_y_bloquea_engine_al_acabar
     # Si Central se reinicia, la alerta no queda grabada como bloqueo manual permanente en BD
     central_reiniciada = Central(puerto_sockets=0, servidor_kafka="localhost:9092", bd=BaseDatos(bd.ruta))
     assert central_reiniciada.estaciones["WS_01"].bloqueada is False
+
+
+def _oficina(tmp_path):
+    fichero = tmp_path / "ciudades.txt"
+    fichero.write_text("WS_01 Alicante\n", encoding="utf-8")
+    with patch.object(WM_W.threading.Thread, "start"):
+        oficina = WM_W.OficinaClima("fake-key", "http://central", str(fichero))
+    enviados = []
+    oficina._enviar_http = lambda metodo, url, payload=None: enviados.append((metodo, url, payload))
+    return oficina, enviados
+
+
+def test_el_buen_tiempo_se_reenvia_aunque_no_cambie(tmp_path):
+    """CENTRAL pierde el clima al reiniciarse: WM_W se lo tiene que volver a mandar."""
+    oficina, enviados = _oficina(tmp_path)
+    info = {"ciudad": "Alicante", "temp": 20.0, "estado": "OK", "descripcion": "despejado"}
+    oficina._notificar_central("WS_01", info)
+    oficina._notificar_central("WS_01", info)
+    assert [(m, p["motivo"]) for m, _, p in enviados] == [("PUT", "OK"), ("PUT", "OK")]
+
+
+def test_una_cancelacion_perdida_se_corrige_en_la_siguiente_consulta(tmp_path, monkeypatch):
+    monkeypatch.setattr(auditoria, "AUDITORIA_PATH", str(tmp_path / "auditoria.jsonl"))
+    bd = BaseDatos(str(tmp_path / "test.db"))
+    bd.guardar_estacion("WS_01", "Alicante")
+    central = Central(puerto_sockets=0, servidor_kafka="localhost:9092", bd=bd)
+    central.registrar_alerta_clima("WS_01", "HELADA", -3.0, "Oslo")
+    oficina, enviados = _oficina(tmp_path)
+    oficina.alertas_activas["WS_01"] = "HELADA"
+    bueno = {"ciudad": "Alicante", "temp": 20.0, "estado": "OK", "descripcion": "despejado"}
+
+    oficina._notificar_central("WS_01", bueno)            # DELETE, que suponemos perdido
+    oficina._notificar_central("WS_01", bueno)
+    metodo, _, p = enviados[-1]
+    assert (metodo, p["motivo"]) == ("PUT", "OK")
+    central.actualizar_clima_normal("WS_01", p["temperatura"], p["ciudad"])
+    assert central.estaciones["WS_01"].alerta_clima is None
