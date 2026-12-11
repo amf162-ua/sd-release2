@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;   /* barras de desplazamiento y calendario oscuros */
   --fondo: #0f172a; --panel: #1e293b; --borde: #334155; --texto: #e2e8f0; --suave: #94a3b8;
   --verde: #16a34a; --verde-oscuro: #14532d; --rojo: #dc2626; --naranja: #ea580c; --gris: #64748b;
   --acento: #0ea5e9;
@@ -10,7 +11,10 @@ header h1 { margin: 0; font-size: 20px; }
 header small { color: #bae6fd; display: block; }
 header small.error { color: #fecaca; font-weight: 600; }
 
-main { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; padding: 14px; }
+/* Las secciones normales son 4: en una fila, en dos o en una según el ancho, sin dejar huecos */
+main { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 14px; }
+@media (max-width: 1500px) { main { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); } }
 section { background: var(--panel); border: 1px solid var(--borde); border-radius: 8px; padding: 12px 14px; min-width: 0; }
 section.ancha { grid-column: 1 / -1; }
 h2 { margin: 0 0 10px; font-size: 14px; color: #93c5fd; text-transform: uppercase; letter-spacing: .04em; }
@@ -54,6 +58,9 @@ button:hover { background: rgba(0,0,0,.45); }
 button.btn-regar { background: var(--verde); }
 button.btn-bloquear { background: var(--naranja); }
 button.btn-activar { background: #2563eb; }
+/* En la tarjeta verde, el botón verde no se distinguiría */
+.ws button.btn-regar { background: rgba(0,0,0,.3); }
+.ws button.btn-regar:hover { background: rgba(0,0,0,.45); }
 button.reset { background: #7f1d1d; }
 
 .lista { list-style: none; margin: 0; padding: 0; }
